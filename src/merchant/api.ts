@@ -1485,9 +1485,22 @@ export type Api = typeof api
 // The answers below come from newer database functions that raise a stable code in DETAIL, as
 // the program functions do, so they are read strictly and fail as a ProgramError carrying it.
 
-/** The tools that report App Store and Google Play purchases, one webhook per app each. */
-export type StoreProvider = 'revenuecat' | 'adapty'
-export const STORE_PROVIDERS: readonly StoreProvider[] = ['revenuecat', 'adapty']
+/**
+ * The tools that report App Store and Google Play purchases, one webhook per app each. The last
+ * is the merchant's own server, which sends on the App Store transactions Apple signed.
+ */
+export type StoreProvider = 'revenuecat' | 'adapty' | 'app_store_server'
+export const STORE_PROVIDERS: readonly StoreProvider[] = [
+  'revenuecat',
+  'adapty',
+  'app_store_server',
+]
+
+/** Apple's commission on the App Store connection: 15% (Small Business Program) or 30%. */
+export type AppStoreFee = 1500 | 3000
+export const APP_STORE_FEES: readonly AppStoreFee[] = [1500, 3000]
+/** An app's bundle ID as App Store Connect shows it: com.example.app. */
+export const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9.-]{0,154}$/
 
 export interface StoreConnection {
   id: string
@@ -1504,6 +1517,9 @@ export interface StoreConnection {
   ignored_30d: number
   /** Where the tool sends events. Not a secret, so it can be shown again; null when not sent. */
   webhook_url: string | null
+  /** The App Store connection only: the app's bundle ID and Apple's commission. */
+  bundle_id?: string
+  store_fee_bps?: AppStoreFee
 }
 
 export interface StoreConnections {
@@ -1565,7 +1581,7 @@ function timeOf(value: unknown): string | null {
 const nameOf = (value: unknown, fallback: string) =>
   typeof value === 'string' && value.trim() ? value.trim() : fallback
 
-function choiceOf<T extends string>(value: unknown, allowed: readonly T[]): T {
+function choiceOf<T extends string | number>(value: unknown, allowed: readonly T[]): T {
   if (!allowed.includes(value as T)) throw refused()
   return value as T
 }
@@ -1585,7 +1601,18 @@ function readStoreConnection(value: unknown, names: Map<string, string>): StoreC
     sales_30d: countOf(row.sales_30d),
     ignored_30d: countOf(row.ignored_30d),
     webhook_url: webhookAddress(row.webhook_url),
+    ...appStoreFacts(row),
   }
+}
+
+/** The bundle ID and Apple's commission of an App Store connection; nothing for the others. */
+function appStoreFacts(
+  row: Record<string, unknown>,
+): Pick<StoreConnection, 'bundle_id' | 'store_fee_bps'> {
+  if (row.provider !== 'app_store_server') return {}
+  if (row.bundle_id === undefined && row.store_fee_bps === undefined) return {}
+  if (typeof row.bundle_id !== 'string' || !BUNDLE_ID.test(row.bundle_id)) throw refused()
+  return { bundle_id: row.bundle_id, store_fee_bps: choiceOf(row.store_fee_bps, APP_STORE_FEES) }
 }
 
 /** Reads a `workspace_store_connections` answer, refusing one that cannot draw the cards. */
@@ -1690,18 +1717,27 @@ async function strictRpc(name: string, args: Record<string, unknown>): Promise<u
   return response.data
 }
 
-/** RevenueCat and Adapty, connected per app. Owners and admins change them. */
+/** RevenueCat, Adapty and the App Store sent by your server, per app. Owners and admins change them. */
 export const storeConnections = {
   list: async (workspaceId: string) =>
     readStoreConnections(
       await strictRpc('workspace_store_connections', { p_workspace_id: workspaceId }),
     ),
-  create: async (workspaceId: string, projectId: string, provider: StoreProvider) =>
+  /** The App Store connection also takes the app's bundle ID and Apple's commission. */
+  create: async (
+    workspaceId: string,
+    projectId: string,
+    provider: StoreProvider,
+    appStore?: { bundle_id: string; store_fee_bps: AppStoreFee },
+  ) =>
     readStoreWebhook(
       await strictRpc('workspace_store_connection_create', {
         p_workspace_id: workspaceId,
         p_project_id: projectId,
         p_provider: provider,
+        ...(appStore
+          ? { p_bundle_id: appStore.bundle_id, p_store_fee_bps: appStore.store_fee_bps }
+          : {}),
       }),
     ),
   /** A new header value; the old one stops working. */

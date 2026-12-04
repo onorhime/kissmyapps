@@ -126,8 +126,9 @@ async function openConnections(role: Role, table: Record<string, unknown>, proje
   return userEvent.setup()
 }
 
-const card = (name: 'RevenueCat' | 'Adapty' | 'Amplitude') => screen.getByRole('region', { name })
-const app = (tool: 'RevenueCat' | 'Adapty', name: string) =>
+type Tool = 'RevenueCat' | 'Adapty' | 'App Store (your server)'
+const card = (name: Tool | 'Amplitude') => screen.getByRole('region', { name })
+const app = (tool: Tool, name: string) =>
   within(within(card(tool)).getByRole('list', { name: `Apps connected to ${tool}` }))
     .getAllByRole('listitem')
     .find((item) => within(item).queryByRole('heading', { name }))!
@@ -350,6 +351,116 @@ describe('RevenueCat and Adapty on the Connections page', () => {
     ).toBeInTheDocument()
     expect(picker).toHaveValue(DUOFLASH)
     expect(document.body.textContent).not.toMatch(/42501|not_allowed/)
+  })
+})
+
+describe('The App Store, sent by the merchant’s own server', () => {
+  const APP = 'c768ddbf-0f62-4f1e-8200-3068d47d21ed'
+  const listed = () => fixture('workspace_store_connections.app_store')
+  /** The list before the App Store was connected: RevenueCat only. */
+  const before = () => {
+    const list = listed()
+    return { ...list, connections: list.connections.filter((row) => row.provider === 'revenuecat') }
+  }
+
+  it('shows the bundle ID and Apple’s commission of a connected app', async () => {
+    await openConnections('owner', {
+      workspace_store_connections: listed(),
+      analytics_destinations_get: destinations('analytics_destinations_get.none'),
+    })
+    const speaksix = await waitFor(() => app('App Store (your server)', 'SpeakSix'))
+    expect(speaksix).toHaveTextContent('Bundle IDcom.speaksix.app')
+    expect(speaksix).toHaveTextContent('Apple’s commission15%')
+    expect(card('App Store (your server)')).toHaveTextContent(
+      'For apps without RevenueCat or Adapty',
+    )
+    // RevenueCat's card shows neither.
+    expect(app('RevenueCat', 'SpeakSix')).not.toHaveTextContent('Bundle ID')
+  })
+
+  it('asks for the bundle ID before connecting, then sends it with the commission chosen', async () => {
+    const user = await openConnections('owner', {
+      workspace_store_connections: before(),
+      workspace_store_connection_create: fixture(
+        'workspace_store_connection_create.app_store_server',
+      ),
+      analytics_destinations_get: destinations('analytics_destinations_get.none'),
+    })
+    const apple = await waitFor(() => card('App Store (your server)'))
+    const connect = await within(apple).findByRole('button', { name: 'Connect the App Store' })
+    // RevenueCat's card asks for no bundle ID.
+    expect(within(card('RevenueCat')).queryByLabelText('Bundle ID')).toBeNull()
+
+    await user.type(within(apple).getByLabelText('Bundle ID'), 'com speaksix')
+    await user.click(connect)
+    expect(within(apple).getByLabelText('Bundle ID')).toHaveAccessibleDescription(
+      'Enter the app’s bundle ID as App Store Connect shows it, such as com.example.app.',
+    )
+    expect(sent('workspace_store_connection_create')).toEqual([])
+
+    await user.clear(within(apple).getByLabelText('Bundle ID'))
+    await user.type(within(apple).getByLabelText('Bundle ID'), ' com.speaksix.app ')
+    const commission = within(apple).getByRole('group', { name: 'Apple’s commission' })
+    expect(within(commission).getByRole('button', { name: '15%' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    await user.click(within(commission).getByRole('button', { name: '30%' }))
+    await user.click(connect)
+    const setup = await within(apple).findByRole('region', {
+      name: 'Send App Store purchases from your server',
+    })
+    expect(sent('workspace_store_connection_create')).toEqual([
+      {
+        p_workspace_id: 'ws-1',
+        p_project_id: APP,
+        p_provider: 'app_store_server',
+        p_bundle_id: 'com.speaksix.app',
+        p_store_fee_bps: 3000,
+      },
+    ])
+    expect(setup).toHaveTextContent('post Apple’s signed transaction as JSON')
+    expect(setup).toHaveTextContent('Post to this address.')
+    expect(setup).toHaveTextContent('Send this as the Authorization header.')
+    expect(within(setup).getByText(PLACEHOLDER_HEADER_VALUE)).toBeInTheDocument()
+    expect(
+      await screen.findByText('App Store (your server) connected to SpeakSix'),
+    ).toBeInTheDocument()
+  })
+
+  it('says the bundle ID the database refused, in the card', async () => {
+    const user = await openConnections('owner', {
+      workspace_store_connections: before(),
+      workspace_store_connection_create: {
+        refused: true,
+        code: '22023',
+        details: 'invalid_bundle_id',
+      },
+      analytics_destinations_get: destinations('analytics_destinations_get.none'),
+    })
+    const apple = await waitFor(() => card('App Store (your server)'))
+    await user.type(await within(apple).findByLabelText('Bundle ID'), 'com.speaksix.app')
+    await user.click(within(apple).getByRole('button', { name: 'Connect the App Store' }))
+    expect(
+      await within(apple).findByText(
+        'Enter the app’s bundle ID as App Store Connect shows it, such as com.example.app.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('words the removal for a server, not a dashboard', async () => {
+    const user = await openConnections('owner', {
+      workspace_store_connections: listed(),
+      analytics_destinations_get: destinations('analytics_destinations_get.none'),
+    })
+    const speaksix = await waitFor(() => app('App Store (your server)', 'SpeakSix'))
+    await user.click(within(speaksix).getByRole('button', { name: 'Remove' }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Remove App Store (your server) from SpeakSix?',
+    })
+    expect(dialog).toHaveTextContent(
+      'KissMyApps stops recording purchases your server sends for SpeakSix. Sales already recorded stay. Your server can stop sending them too.',
+    )
   })
 })
 

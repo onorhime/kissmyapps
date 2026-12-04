@@ -27,7 +27,11 @@ import { SettingsRow } from './Settings'
 // Revenue: the Settings card that says how payments reach the project and which events are
 // payments, and the Setup step with each SDK's revenue call.
 
-const STORE_NAMES: Record<StoreProvider, string> = { revenuecat: 'RevenueCat', adapty: 'Adapty' }
+const STORE_NAMES: Record<StoreProvider, string> = {
+  revenuecat: 'RevenueCat',
+  adapty: 'Adapty',
+  app_store_server: 'App Store',
+}
 
 function useAction() {
   const { notify } = useStore()

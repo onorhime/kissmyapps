@@ -611,7 +611,7 @@ select is(
     'workspace_program_submit(uuid,integer)',
     'workspace_program_tracking(uuid)',
     'workspace_request_journey(uuid,text)',
-    'workspace_store_connection_create(uuid,uuid,text)',
+    'workspace_store_connection_create(uuid,uuid,text,text,integer)',
     'workspace_store_connection_remove(uuid)',
     'workspace_store_connection_rotate(uuid)',
     'workspace_store_connections(uuid)'

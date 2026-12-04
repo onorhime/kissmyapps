@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ChevronDown, LoaderCircle, TriangleAlert } from 'lucide-react'
-import { AMPLITUDE_KEY, analyticsDestinations, STORE_PROVIDERS, storeConnections } from '../api'
+import {
+  AMPLITUDE_KEY,
+  analyticsDestinations,
+  APP_STORE_FEES,
+  BUNDLE_ID,
+  STORE_PROVIDERS,
+  storeConnections,
+} from '../api'
 import type {
   AnalyticsDestination,
+  AppStoreFee,
   DestinationRegion,
   Project,
   StoreConnection,
@@ -576,6 +584,11 @@ const toolMessages: Record<string, Omit<ToolProblem, 'code'>> = {
     field: 'key',
   },
   invalid_region: { message: 'Choose US or EU.', recovery: 'none', field: 'region' },
+  invalid_bundle_id: {
+    message: 'Enter the app’s bundle ID as App Store Connect shows it, such as com.example.app.',
+    recovery: 'none',
+  },
+  invalid_store_fee: { message: 'Choose Apple’s commission: 15% or 30%.', recovery: 'none' },
   unauthorized: {
     message: 'Your session has expired. Sign in again to continue.',
     recovery: 'sign-in',
@@ -617,19 +630,37 @@ function describeToolProblem(problem: unknown, step: ToolStep): ToolProblem {
   return { code, message: toolFallbacks[step], recovery: 'retry' }
 }
 
-const toolNames: Record<StoreProvider, string> = { revenuecat: 'RevenueCat', adapty: 'Adapty' }
+const toolNames: Record<StoreProvider, string> = {
+  revenuecat: 'RevenueCat',
+  adapty: 'Adapty',
+  app_store_server: 'App Store (your server)',
+}
+
+/** What sends the purchases: the tool, or the merchant's own server. */
+const senderNames: Record<StoreProvider, string> = {
+  revenuecat: 'RevenueCat',
+  adapty: 'Adapty',
+  app_store_server: 'your server',
+}
 
 /** Where each tool keeps its webhooks, in the words of its own dashboard. */
 const webhookPlace: Record<StoreProvider, string> = {
   revenuecat:
     'In RevenueCat, open Project settings, then Integrations, then Webhooks, and add one.',
   adapty: 'In Adapty, open App settings, then Integrations, then Webhooks.',
+  app_store_server:
+    'On your server, right after it checks an App Store purchase or refund, post Apple’s signed transaction as JSON: {"signed_transaction": "…", "app_user_id": "…"}, with your user ID for the buyer.',
 }
 
 const toolAbout: Record<StoreProvider, string> = {
   revenuecat: 'Lets creators earn on App Store and Google Play purchases that RevenueCat reports.',
   adapty: 'Lets creators earn on App Store and Google Play purchases that Adapty reports.',
+  app_store_server:
+    'For apps without RevenueCat or Adapty: your server sends on each App Store purchase, and KissMyApps checks Apple’s signature itself.',
 }
+
+/** "15%": Apple's commission as people say it. */
+const feePercent = (bps: AppStoreFee) => `${bps / 100}%`
 
 /** A failure inside the card it belongs to, with the one thing that gets past it. */
 function ToolNote({
@@ -667,7 +698,7 @@ function Busy({ children }: { children: ReactNode }) {
   )
 }
 
-/** What a tool card is busy with; one thing at a time across both cards. */
+/** What a tool card is busy with; one thing at a time across the cards. */
 type StoreBusy =
   { kind: 'connect'; provider: StoreProvider } | { kind: 'rotate' | 'remove'; id: string } | null
 
@@ -743,12 +774,12 @@ function StoreTools({
     setNotice({ provider, problem: described, again })
   }
 
-  const connect = async (provider: StoreProvider, projectId: string) => {
+  const connect = async (provider: StoreProvider, projectId: string, appStore?: AppStoreSetup) => {
     if (busy) return
     setNotice(undefined)
     setBusy({ kind: 'connect', provider })
     try {
-      const made = await storeConnections.create(workspaceId, projectId, provider)
+      const made = await storeConnections.create(workspaceId, projectId, provider, appStore)
       await load(true)
       const key = made.connection?.id ?? `${provider}:${projectId}`
       setShown((current) => ({ ...current, [key]: made }))
@@ -757,7 +788,7 @@ function StoreTools({
         list?.projects.find((project) => project.id === projectId)?.name
       notify(`${toolNames[provider]} connected${name ? ` to ${name}` : ''}`)
     } catch (problem) {
-      await fail(provider, problem, 'connect', () => void connect(provider, projectId))
+      await fail(provider, problem, 'connect', () => void connect(provider, projectId, appStore))
     } finally {
       setBusy(null)
     }
@@ -804,6 +835,8 @@ function StoreTools({
   const done = (key: string) => setShown(({ [key]: _done, ...rest }) => rest)
   const target = confirming?.connection
   const tool = target ? toolNames[target.provider] : ''
+  const sender = target ? senderNames[target.provider] : ''
+  const Sender = sender.charAt(0).toUpperCase() + sender.slice(1)
 
   return (
     <>
@@ -824,7 +857,7 @@ function StoreTools({
             void load()
           }}
           onSignIn={onSignIn}
-          onConnect={(projectId) => void connect(provider, projectId)}
+          onConnect={(projectId, appStore) => void connect(provider, projectId, appStore)}
           onRotate={(connection) => setConfirming({ kind: 'rotate', connection })}
           onRemove={(connection) => setConfirming({ kind: 'remove', connection })}
           onDone={done}
@@ -841,8 +874,12 @@ function StoreTools({
         }
         description={
           confirming?.kind === 'rotate'
-            ? `The value ${tool} sends now stops working at once. Paste the new one in ${tool} straight after, or purchases are not recorded until you do.`
-            : `KissMyApps stops recording purchases ${tool} sends for ${target?.project_name ?? 'this app'}. Sales already recorded stay. Remove the webhook in ${tool} too.`
+            ? target?.provider === 'app_store_server'
+              ? 'The value your server sends now stops working at once. Put the new one on your server straight after, or purchases are not recorded until you do.'
+              : `The value ${tool} sends now stops working at once. Paste the new one in ${tool} straight after, or purchases are not recorded until you do.`
+            : target?.provider === 'app_store_server'
+              ? `KissMyApps stops recording purchases ${sender} sends for ${target.project_name}. Sales already recorded stay. ${Sender} can stop sending them too.`
+              : `KissMyApps stops recording purchases ${tool} sends for ${target?.project_name ?? 'this app'}. Sales already recorded stay. Remove the webhook in ${tool} too.`
         }
       >
         <div className="mc-form-actions">
@@ -908,7 +945,7 @@ function StoreCard({
   now: number
   onRetryLoad: () => void
   onSignIn: () => void
-  onConnect: (projectId: string) => void
+  onConnect: (projectId: string, appStore?: AppStoreSetup) => void
   onRotate: (connection: StoreConnection) => void
   onRemove: (connection: StoreConnection) => void
   onDone: (key: string) => void
@@ -1007,6 +1044,9 @@ function StoreCard({
   )
 }
 
+/** The App Store connection's own fields: the app's bundle ID and Apple's commission. */
+type AppStoreSetup = { bundle_id: string; store_fee_bps: AppStoreFee }
+
 /** Choosing the app a tool reports purchases for, and connecting it. */
 function ConnectApp({
   provider,
@@ -1021,18 +1061,33 @@ function ConnectApp({
   first: boolean
   busy: boolean
   disabled: boolean
-  onConnect: (projectId: string) => void
+  onConnect: (projectId: string, appStore?: AppStoreSetup) => void
 }) {
   const id = useId()
   const [chosen, setChosen] = useState(projects[0]?.id ?? '')
+  const [bundle, setBundle] = useState('')
+  const [fee, setFee] = useState<AppStoreFee>(1500)
+  const [bundleError, setBundleError] = useState<string>()
+  const appStore = provider === 'app_store_server'
   // The app chosen may have just been connected, so the choice falls back to the first left.
   const value = projects.some((project) => project.id === chosen) ? chosen : (projects[0]?.id ?? '')
   return (
     <form
       className="mc-p8-connect"
+      noValidate
       onSubmit={(event) => {
         event.preventDefault()
-        if (value) onConnect(value)
+        if (!value) return
+        if (!appStore) return onConnect(value)
+        const typed = bundle.trim()
+        if (!BUNDLE_ID.test(typed)) {
+          setBundleError(
+            'Enter the app’s bundle ID as App Store Connect shows it, such as com.example.app.',
+          )
+          return
+        }
+        setBundleError(undefined)
+        onConnect(value, { bundle_id: typed, store_fee_bps: fee })
       }}
     >
       <div className="mc-field">
@@ -1048,12 +1103,51 @@ function ConnectApp({
           <ChevronDown size={16} aria-hidden="true" />
         </span>
       </div>
+      {appStore && (
+        <>
+          <div className={bundleError ? 'mc-field has-error' : 'mc-field'}>
+            <label htmlFor={`${id}-bundle`}>Bundle ID</label>
+            <input
+              id={`${id}-bundle`}
+              className="mc-mono"
+              value={bundle}
+              placeholder="com.example.app"
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              aria-invalid={bundleError ? true : undefined}
+              aria-describedby={bundleError ? `${id}-bundle-error` : undefined}
+              onChange={(event) => setBundle(event.target.value)}
+            />
+            {bundleError && (
+              <p id={`${id}-bundle-error`} className="mc-field-error">
+                {bundleError}
+              </p>
+            )}
+          </div>
+          <Segmented
+            label="Apple’s commission"
+            value={String(fee)}
+            options={APP_STORE_FEES.map((option) => ({
+              value: String(option),
+              label: feePercent(option),
+            }))}
+            onChange={(option) => setFee(Number(option) as AppStoreFee)}
+          />
+        </>
+      )}
       <button
         type="submit"
         className={first ? 'mc-btn mc-btn-primary' : 'mc-btn mc-btn-secondary'}
         disabled={disabled || !value}
       >
-        {busy ? <Busy>Connecting</Busy> : `Connect ${toolNames[provider]}`}
+        {busy ? (
+          <Busy>Connecting</Busy>
+        ) : appStore ? (
+          'Connect the App Store'
+        ) : (
+          `Connect ${toolNames[provider]}`
+        )}
       </button>
     </form>
   )
@@ -1134,6 +1228,18 @@ function StoreApp({
             <dd>{formatDay(connection.created_at)}</dd>
           </div>
         )}
+        {connection.bundle_id && (
+          <div>
+            <dt>Bundle ID</dt>
+            <dd className="mc-mono">{connection.bundle_id}</dd>
+          </div>
+        )}
+        {connection.store_fee_bps && (
+          <div>
+            <dt>Apple’s commission</dt>
+            <dd className="mc-num">{feePercent(connection.store_fee_bps)}</dd>
+          </div>
+        )}
       </dl>
       {!made && connection.webhook_url && (
         <div className="mc-p8-address">
@@ -1157,6 +1263,7 @@ function WebhookSetup({
   onDone: () => void
 }) {
   const name = toolNames[provider]
+  const server = provider === 'app_store_server'
   const headingId = useId()
   const box = useRef<HTMLDivElement>(null)
   // The value appears where the person is not looking yet, so focus takes them there.
@@ -1165,15 +1272,21 @@ function WebhookSetup({
   }, [made.header_value])
   return (
     <div className="mc-p8-setup" role="region" aria-labelledby={headingId} tabIndex={-1} ref={box}>
-      <h3 id={headingId}>Add the webhook in {name}</h3>
+      <h3 id={headingId}>
+        {server ? 'Send App Store purchases from your server' : `Add the webhook in ${name}`}
+      </h3>
       <ol>
         <li>{webhookPlace[provider]}</li>
         <li>
-          <span>Paste this as the webhook address.</span>
+          <span>{server ? 'Post to this address.' : 'Paste this as the webhook address.'}</span>
           <CopyLine value={made.webhook_url} label="webhook address" />
         </li>
         <li>
-          <span>Paste this as the Authorization header value, then save.</span>
+          <span>
+            {server
+              ? 'Send this as the Authorization header. Keep it with your server’s other secrets.'
+              : 'Paste this as the Authorization header value, then save.'}
+          </span>
           <CopyLine value={made.header_value} label="header value" />
         </li>
       </ol>

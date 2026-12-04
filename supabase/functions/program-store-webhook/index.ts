@@ -1,6 +1,8 @@
-// RevenueCat and Adapty webhooks for in-app subscriptions (affiliate Phase 8).
+// RevenueCat and Adapty webhooks for in-app subscriptions (affiliate Phase 8),
+// and App Store purchases sent by the merchant's own server.
 //
-// POST /functions/v1/program-store-webhook/revenuecat and /adapty. The merchant
+// POST /functions/v1/program-store-webhook/revenuecat, /adapty and
+// /app_store_server. The merchant
 // pastes the address and an Authorization header value the console showed once
 // into the tool's webhook settings. This function never sees that value again
 // in clear: it hashes the header of each call (SHA-256) and the database looks
@@ -29,6 +31,21 @@
 //     price_local, price_usd, tax_amount_local, net_revenue_local,
 //     net_revenue_usd, proceeds_local, proceeds_usd. Adapty's Save sends a POST
 //     with the body {} to check the address: it is answered 200.
+//   App Store, sent by the merchant's server (apple.ts): the body is
+//     {"signed_transaction": "<JWS>", "app_user_id": "<the app's user ID>"}.
+//     The JWS is Apple's signed transaction exactly as the server got it from
+//     App Store Server Notifications V2 or the App Store Server API. It is
+//     trusted only after its x5c chain checks out to Apple Root CA - G3 (pinned
+//     by fingerprint) and its ES256 signature verifies; the merchant's server
+//     is never trusted for amounts. Read from the transaction
+//     (https://developer.apple.com/documentation/appstoreserverapi/jwstransactiondecodedpayload):
+//     transactionId, originalTransactionId, bundleId, productId, purchaseDate,
+//     originalPurchaseDate, price (milliunits), currency, environment,
+//     transactionReason, inAppOwnershipType, appAccountToken, revocationDate.
+//     A transaction with revocationDate is a refund. Apple sends no tax or
+//     commission figures, so the database takes off the commission the
+//     merchant chose (15% or 30%). Revenue for attribution ROI is not recorded
+//     for this route yet.
 import { DatabaseBoundaryError, RequestError } from "../_shared/errors.ts";
 import { bytesToHex } from "../_shared/crypto.ts";
 import {
@@ -41,6 +58,8 @@ import {
 } from "../_shared/http.ts";
 import { serviceClient } from "../_shared/supabase.ts";
 import { isPlainObject } from "../_shared/validation.ts";
+import { AppleSignatureError, verifyAppleJws } from "./apple.ts";
+import type { AppleVerifyOptions } from "./apple.ts";
 
 const WORKER = "program-store-webhook";
 const MAXIMUM_BODY_BYTES = 256 * 1024;
@@ -49,7 +68,7 @@ const MAXIMUM_ALIASES = 20;
 
 type Json = Record<string, unknown>;
 
-export type StoreProvider = "revenuecat" | "adapty";
+export type StoreProvider = "revenuecat" | "adapty" | "app_store_server";
 export type StoreEventType =
   | "initial_purchase"
   | "renewal"
@@ -87,6 +106,10 @@ export interface NormalizedStoreEvent {
 export interface StoreEventCall extends NormalizedStoreEvent {
   header_sha256: string;
   provider: StoreProvider;
+  /** App Store sent by the merchant's server: the app the transaction is for. */
+  bundle_id?: string;
+  /** App Store sent by the merchant's server: when the subscription started, epoch seconds. */
+  started_at?: number | null;
 }
 
 export interface ProgramStoreLogEntry {
@@ -116,6 +139,8 @@ const REVENUE_OUTCOMES: ReadonlySet<string> = new Set([
 
 export interface ProgramStoreWebhookDependencies {
   enabled: () => boolean;
+  /** Checks Apple's signature on a forwarded transaction; Apple's root unless a test says otherwise. */
+  apple: AppleVerifyOptions;
   record: (call: StoreEventCall) => Promise<unknown>;
   /** The same call for the project's revenue, after record succeeded. */
   revenue: (call: StoreEventCall) => Promise<unknown>;
@@ -434,6 +459,70 @@ export function normalizeAdapty(body: Json): NormalizedStoreEvent {
   return event;
 }
 
+/**
+ * A transaction the merchant's own server forwards: {signed_transaction, app_user_id}.
+ * Everything is read from Apple's signed payload (JWSTransactionDecodedPayload,
+ * https://developer.apple.com/documentation/appstoreserverapi/jwstransactiondecodedpayload):
+ * transactionId, originalTransactionId, bundleId, productId, purchaseDate,
+ * originalPurchaseDate, price (milliunits), currency, environment,
+ * transactionReason, inAppOwnershipType, revocationDate and appAccountToken.
+ * The merchant's word is only the app user ID, which is tried after the
+ * appAccountToken the app set on the purchase.
+ */
+export function normalizeAppStore(
+  payload: Json,
+  forwardedUserId: unknown,
+): NormalizedStoreEvent & { bundle_id: string; started_at: number | null } {
+  const transactionId = text(payload.transactionId);
+  const bundleId = text(payload.bundleId);
+  if (transactionId === null || bundleId === null) invalidEvent();
+  const seconds = (value: unknown) => {
+    const ms = finite(value);
+    return ms !== null && ms > 0 ? Math.floor(ms / 1000) : null;
+  };
+  const currency = currencyCode(payload.currency);
+  const milliunits = finite(payload.price);
+  const amount = milliunits === null
+    ? null
+    : toMinor(milliunits / 1000, currency);
+  const refunded = finite(payload.revocationDate) !== null;
+  const token = text(payload.appAccountToken);
+  const appUserId = token ?? text(forwardedUserId);
+  // Someone in the buyer's Family Sharing group did not pay for it.
+  const shared = payload.inAppOwnershipType === "FAMILY_SHARED";
+  const type: StoreEventType = refunded
+    ? "refund"
+    : shared
+    ? "other"
+    : payload.transactionReason === "RENEWAL"
+    ? "renewal"
+    : "initial_purchase";
+  return {
+    event_id: refunded ? `${transactionId}:refund` : transactionId,
+    type,
+    environment: payload.environment === "Production"
+      ? "production"
+      : "sandbox",
+    app_user_id: appUserId,
+    aliases: aliasList(appUserId, [forwardedUserId]),
+    store: "app_store",
+    product_id: text(payload.productId),
+    transaction_id: transactionId,
+    original_transaction_id: text(payload.originalTransactionId),
+    purchased_at: seconds(payload.purchaseDate),
+    currency,
+    amount_minor: refunded ? null : amount,
+    // Apple's payload says neither: the database takes off the store's cut at
+    // the rate set on the connection.
+    tax_minor: null,
+    store_fee_minor: null,
+    usd: null,
+    refunded_minor: refunded ? amount : null,
+    bundle_id: bundleId,
+    started_at: seconds(payload.originalPurchaseDate),
+  };
+}
+
 async function sha256Hex(value: string): Promise<string> {
   return bytesToHex(
     new Uint8Array(
@@ -444,12 +533,16 @@ async function sha256Hex(value: string): Promise<string> {
 
 function providerOf(url: string): StoreProvider | null {
   const last = new URL(url).pathname.split("/").filter(Boolean).pop();
-  return last === "revenuecat" || last === "adapty" ? last : null;
+  return last === "revenuecat" || last === "adapty" ||
+      last === "app_store_server"
+    ? last
+    : null;
 }
 
 function defaults(): ProgramStoreWebhookDependencies {
   return {
     enabled: () => Deno.env.get("PROGRAM_STORE_WEBHOOK_ENABLED") === "true",
+    apple: {},
     log: (entry) => console.log(JSON.stringify(entry)),
     record: async (call) => {
       const { data, error } = await serviceClient().rpc(
@@ -580,9 +673,25 @@ export function createProgramStoreWebhook(
       if (provider === "adapty" && Object.keys(body).length === 0) {
         return answer("verification", { verified: true });
       }
-      const event = provider === "revenuecat"
-        ? normalizeRevenueCat(body)
-        : normalizeAdapty(body);
+      let event: NormalizedStoreEvent;
+      if (provider === "app_store_server") {
+        let signed: Json;
+        try {
+          signed = await verifyAppleJws(body.signed_transaction, deps.apple);
+        } catch (caught) {
+          if (!(caught instanceof AppleSignatureError)) throw caught;
+          throw new RequestError(
+            400,
+            "invalid_signature",
+            "The App Store signature could not be verified.",
+          );
+        }
+        event = normalizeAppStore(signed, body.app_user_id);
+      } else {
+        event = provider === "revenuecat"
+          ? normalizeRevenueCat(body)
+          : normalizeAdapty(body);
+      }
       seen.event_type = event.type;
       const call: StoreEventCall = {
         ...event,
@@ -594,7 +703,10 @@ export function createProgramStoreWebhook(
         !isPlainObject(outcome) || typeof outcome.outcome !== "string" ||
         typeof outcome.duplicate !== "boolean"
       ) throw new DatabaseBoundaryError();
-      const revenue = await recordRevenue(call);
+      // Project revenue (attribution ROI) reads RevenueCat and Adapty only for now.
+      const revenue = provider === "app_store_server"
+        ? undefined
+        : await recordRevenue(call);
       return answer(outcome.duplicate ? "duplicate" : outcome.outcome, {
         outcome: outcome.outcome,
         duplicate: outcome.duplicate,

@@ -112,6 +112,56 @@ describe('in-app purchase readers and the real backend answers', () => {
     expect(readStoreConnections(nameless).connections[0].project_name).toBe('Fluent')
   })
 
+  it('reads the App Store connection: the bundle ID and Apple’s commission, for it alone', () => {
+    const read = readStoreConnections(answer('workspace_store_connections.app_store'))
+    expect(read.connections.map((item) => item.provider)).toEqual([
+      'app_store_server',
+      'revenuecat',
+    ])
+    expect(read.connections[0]).toMatchObject({
+      provider: 'app_store_server',
+      project_name: 'SpeakSix',
+      bundle_id: 'com.speaksix.app',
+      store_fee_bps: 1500,
+      webhook_url:
+        'https://mmyruzjemjecqyivhrgr.supabase.co/functions/v1/program-store-webhook/app_store_server',
+    })
+    // RevenueCat keeps exactly the shape it always had.
+    expect(read.connections[1]).not.toHaveProperty('bundle_id')
+    expect(read.connections[1]).not.toHaveProperty('store_fee_bps')
+    const made = readStoreWebhook(answer('workspace_store_connection_create.app_store_server'))
+    expect(made.header_value).toBe(PLACEHOLDER_HEADER_VALUE)
+    expect(made.connection).toMatchObject({ bundle_id: 'com.speaksix.app', store_fee_bps: 1500 })
+  })
+
+  it('refuses an App Store connection whose bundle ID or commission cannot be read', () => {
+    const listed = answer('workspace_store_connections.app_store') as {
+      connections: Body[]
+    } & Body
+    const broken = (change: Body) => ({
+      ...listed,
+      connections: [{ ...listed.connections[0], ...change }],
+    })
+    for (const change of [
+      { bundle_id: '' },
+      { bundle_id: 'com speaksix app' },
+      { bundle_id: '.com.speaksix' },
+      { bundle_id: 42 },
+      { store_fee_bps: 2000 },
+      { store_fee_bps: '1500' },
+      { store_fee_bps: undefined },
+    ])
+      expect(() => readStoreConnections(broken(change))).toThrow(ProgramError)
+    // An older answer that names neither still draws the card.
+    const older = broken({ bundle_id: undefined, store_fee_bps: undefined })
+    expect(readStoreConnections(older).connections[0]).not.toHaveProperty('bundle_id')
+    // The other tools never carry them, even when an answer does.
+    const revenuecat = { ...listed.connections[1], bundle_id: 'com.speaksix.app' }
+    expect(
+      readStoreConnections({ ...listed, connections: [revenuecat] }).connections[0],
+    ).not.toHaveProperty('bundle_id')
+  })
+
   it('reads the sales of in-app purchases: the tool, the store and no code', () => {
     const state = readSales(answer('workspace_program_sales.store'))
     expect(state.sales).toHaveLength(5)
@@ -128,6 +178,9 @@ describe('in-app purchase readers and the real backend answers', () => {
     expect(saleSource({ source: 'revenuecat', store: null })).toBe('RevenueCat')
     expect(saleSource({ source: 'revenuecat', store: 'amazon' })).toBe('Amazon Appstore')
     expect(saleSource({ source: 'stripe', store: 'stripe' })).toBe('Stripe')
+    // A sale the merchant's own server sent from the App Store.
+    expect(saleSource({ source: 'app_store_server', store: 'app_store' })).toBe('App Store')
+    expect(saleSource({ source: 'app_store_server', store: null })).toBe('App Store')
     expect(saleSource({ source: null, store: null })).toBeNull()
   })
 
@@ -140,12 +193,14 @@ describe('in-app purchase readers and the real backend answers', () => {
         { ...row, sale_id: 'a', source: 'stripe', store: null, promotion_code: 'BEN10' },
         { ...row, sale_id: 'b', promotion_code: 'ben 10; drop' },
         { ...row, sale_id: 'c', source: 'paddle' },
+        { ...row, sale_id: 'd', source: 'app_store_server' },
       ],
     })
     expect(read.sales.map((sale) => [sale.source, sale.promotion_code])).toEqual([
       ['stripe', 'BEN10'],
       ['revenuecat', null],
       [null, null],
+      ['app_store_server', null],
     ])
   })
 })
