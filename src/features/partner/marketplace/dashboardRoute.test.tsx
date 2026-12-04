@@ -240,6 +240,7 @@ describe('Marketplace in the partner dashboard', () => {
     ).toEqual([
       ['Performance', '#performance'],
       ['Links', '#links'],
+      ['Content hub', '#content'],
       ['Earnings', '#earnings'],
       ['Marketplace', '#marketplace'],
       ['Account', '#account'],

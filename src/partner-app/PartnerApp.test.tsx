@@ -240,14 +240,14 @@ describe('partner routes', () => {
 // The frame ------------------------------------------------------------------------------------
 
 describe('the partner dashboard frame', () => {
-  it('has five destinations, with no product to pick, and Support beside the account', async () => {
+  it('has six destinations, with no product to pick, and Support beside the account', async () => {
     open('#performance')
 
     expect(
       navigation()
         .getAllByRole('link')
         .map((link) => link.textContent),
-    ).toEqual(['Performance', 'Links', 'Earnings', 'Marketplace', 'Account'])
+    ).toEqual(['Performance', 'Links', 'Content hub', 'Earnings', 'Marketplace', 'Account'])
     expect(navigation().getByRole('link', { name: 'Performance' })).toHaveAttribute(
       'aria-current',
       'page',
@@ -394,6 +394,70 @@ describe('the partner pages', () => {
     expect(
       await screen.findByText('Waitlist open · next start Monday 11 January 2027'),
     ).toBeInTheDocument()
+  })
+
+  it("lists a brand's pages in the Content hub, each with the creator's link for a channel", async () => {
+    const user = userEvent.setup()
+    const lessons = (slug: string) => ({
+      program_id: `prog-${slug}`,
+      slug,
+      pages: [
+        {
+          key: 'ordering-coffee',
+          title: 'Ordering coffee',
+          description: 'Order a latte without freezing.',
+          url: 'https://learn.speaksix.com/lessons/ordering-coffee',
+          clicks: 12,
+          sales: 1,
+          earnings_minor: 1470,
+        },
+        {
+          key: 'small-talk',
+          title: 'Small talk',
+          description: null,
+          url: 'https://speaksix.com/lessons/small-talk',
+          clicks: 0,
+          sales: 0,
+          earnings_minor: 0,
+        },
+      ],
+    })
+    const supplied = gateway({
+      getProgramPages: async () =>
+        result([lessons('speaksix'), { program_id: 'prog-dramapal', slug: 'dramapal', pages: [] }]),
+    }).gateway
+    open('#content', supplied)
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Content hub' }),
+    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'No pages from DramaPal yet' })).toBeVisible()
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Program' }), 'SpeakSix')
+    const list = await screen.findByRole('list', { name: 'SpeakSix pages' })
+    const rows = within(list).getAllByRole('listitem')
+    expect(rows.map((row) => within(row).getByRole('heading').textContent)).toEqual([
+      'Ordering coffee',
+      'Small talk',
+    ])
+    expect(rows[0]).toHaveTextContent('Order a latte without freezing.')
+    expect(rows[0]).toHaveTextContent('go.kissmyapps.dev/speaksix/ada?content=ordering-coffee')
+    expect(rows[0]).toHaveTextContent('12 clicks · 1 sale · $14.70 in the last 30 days')
+    expect(rows[1]).not.toHaveTextContent('in the last 30 days')
+    expect(within(rows[0]).getByRole('link', { name: /Preview Ordering coffee/ })).toHaveAttribute(
+      'href',
+      'https://learn.speaksix.com/lessons/ordering-coffee',
+    )
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Link for' }), 'TikTok')
+    expect(rows[1]).toHaveTextContent('go.kissmyapps.dev/speaksix/ada/tiktok?content=small-talk')
+    await user.click(within(rows[1]).getByRole('button', { name: /Copy link/ }))
+    expect(await screen.findByText('Small talk link for TikTok copied')).toBeInTheDocument()
+  })
+
+  it('says the content hub is empty for a deployment without it', async () => {
+    open('#content')
+    expect(await screen.findByRole('heading', { name: 'No pages from DramaPal yet' })).toBeVisible()
   })
 
   it('pools money from all programs on Earnings and explains a sale', async () => {

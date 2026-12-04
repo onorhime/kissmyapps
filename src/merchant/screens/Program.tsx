@@ -1,4 +1,5 @@
 import { ProgramEnrollment } from './ProgramEnrollment'
+import { ProgramPages } from './ProgramPages'
 import { ProgramReadiness } from './ProgramReadiness'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
@@ -873,6 +874,7 @@ function ProgramPage({
                   saleTracking
                 )}
                 {program && <ProgramEnrollment workspaceId={workspaceId} />}
+                {program && <ProgramPages workspaceId={workspaceId} />}
               </div>
 
               <aside className="mc-prog-side" aria-label="Preview and publishing">

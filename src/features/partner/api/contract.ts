@@ -37,6 +37,7 @@ export const PARTNER_RPCS = Object.freeze({
   programPerformance: 'partner_program_performance',
   programSteps: 'partner_program_steps',
   programEnrollments: 'partner_program_enrollments',
+  programPages: 'partner_program_pages',
 })
 
 // Explicit selections are a second line of defence. Security must still be

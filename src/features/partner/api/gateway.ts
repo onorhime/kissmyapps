@@ -32,6 +32,8 @@ import type { PerformanceQuery, ProgramPerformance } from '../performance/perfor
 import { readProgramSteps } from '../performance/steps'
 import type { ProgramSteps, ProgramStepsQuery } from '../performance/steps'
 import { readProgramEnrollments } from '../links/enrollment'
+import { readProgramPages } from '../content/pages'
+import type { ProgramContent } from '../content/pages'
 import type { ProgramEnrollment } from '../links/enrollment'
 import { linkError, linkFailure, readLinkProgram, readProgramLinks } from '../links/links'
 import type {
@@ -180,6 +182,8 @@ export interface PartnerDataGateway {
   getProgramSteps?: (query: ProgramStepsQuery) => Promise<PartnerDataResult<ProgramSteps | null>>
   /** Optional: enrollment notices may be absent in older deployments. */
   getProgramEnrollments?: () => Promise<PartnerDataResult<ProgramEnrollment[] | null>>
+  /** Optional: the content hub may be absent in older deployments. */
+  getProgramPages?: () => Promise<PartnerDataResult<ProgramContent[] | null>>
   /** Optional: program links may be absent in older deployments. */
   getProgramLinks?: () => Promise<ProgramLinksResult<ProgramLinks | null>>
   /** Adding and removing a custom link answer with the program as it is afterwards. */
@@ -947,6 +951,22 @@ export function createPartnerDataGateway(
         try {
           const enrollments = readProgramEnrollments(response.data)
           return dataResult(enrollments, enrollments.length > 0 ? 'ready' : 'empty')
+        } catch {
+          return invalidResponse(() => null)
+        }
+      } catch {
+        return thrownFailure(() => null)
+      }
+    },
+
+    async getProgramPages() {
+      if (!client) return noClientSingle<ProgramContent[]>()
+      try {
+        const response = await client.rpc(PARTNER_RPCS.programPages)
+        if (response.error) return backendFailure(response.error, response.status, () => null)
+        try {
+          const programs = readProgramPages(response.data)
+          return dataResult(programs, programs.some((p) => p.pages.length > 0) ? 'ready' : 'empty')
         } catch {
           return invalidResponse(() => null)
         }

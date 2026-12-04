@@ -6,6 +6,7 @@ import '../merchant/merchant.css'
 import './partner-app.css'
 import { FeedbackProvider } from './feedback'
 import { AccountPage } from './pages/Account'
+import { ContentHubPage } from './pages/Content'
 import { EarningsPage } from './pages/Earnings'
 import { LinksPage } from './pages/Links'
 import { MarketplacePage } from './pages/Marketplace'
@@ -74,6 +75,9 @@ export function PartnerApp({
   switch (route.page) {
     case 'links':
       content = <LinksPage gateway={gateway} />
+      break
+    case 'content':
+      content = <ContentHubPage gateway={gateway} />
       break
     case 'earnings':
       content = <EarningsPage gateway={gateway} client={client} />
