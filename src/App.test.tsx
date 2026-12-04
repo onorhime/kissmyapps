@@ -292,7 +292,7 @@ describe('live partner session shell', () => {
       />,
     )
 
-    expect(await screen.findByText('No products are connected yet')).toBeInTheDocument()
+    expect(await screen.findByText('No programs yet')).toBeInTheDocument()
     expect(screen.getByRole('navigation', { name: 'Partner navigation' })).toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: 'Admin navigation' })).not.toBeInTheDocument()
     await waitFor(() => expect(window.location.hash).toBe('#performance'))
@@ -332,7 +332,7 @@ describe('live partner session shell', () => {
         adminGateway={adminGateway}
       />,
     )
-    expect(await screen.findByText('No products are connected yet')).toBeInTheDocument()
+    expect(await screen.findByText('No programs yet')).toBeInTheDocument()
 
     window.location.hash = 'admin/products'
 
@@ -454,12 +454,11 @@ describe('live partner session shell', () => {
     render(<App previewMode={false} authService={authService()} />)
 
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Performance.' }),
+      await screen.findByRole('heading', { level: 1, name: 'Performance' }),
     ).toBeInTheDocument()
-    expect(screen.getByText('Partner data is not available')).toBeInTheDocument()
-    expect(screen.getByText('The partner data connection is not configured.')).toBeInTheDocument()
-    expect(screen.getByText('Products unavailable')).toBeInTheDocument()
-    expect(screen.queryByText('No active products')).not.toBeInTheDocument()
+    // With no connection there are no programs to show, and nothing pretends there are.
+    expect(await screen.findByText('No programs yet')).toBeInTheDocument()
+    expect(screen.queryByText('Products unavailable')).not.toBeInTheDocument()
     expect(screen.queryByText('No agreement configured')).not.toBeInTheDocument()
     expect(screen.getByText('North Star Media')).toBeInTheDocument()
     expect(screen.getByText('partner@example.com')).toBeInTheDocument()
@@ -478,9 +477,12 @@ describe('live partner session shell', () => {
       <App previewMode={false} authService={authService()} partnerGateway={emptyLiveGateway()} />,
     )
 
-    expect(await screen.findByText('No products are connected yet')).toBeInTheDocument()
+    expect(await screen.findByText('No programs yet')).toBeInTheDocument()
     expect(screen.getAllByText('North Star Media')).not.toHaveLength(0)
-    expect(screen.getByText(/dashboard is ready/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Find a program' })).toHaveAttribute(
+      'href',
+      '#marketplace',
+    )
     expect(screen.queryByText('Example product (sample)')).not.toBeInTheDocument()
     expect(screen.queryByText(/Sample data only/)).not.toBeInTheDocument()
   })
@@ -583,7 +585,7 @@ describe('live partner session shell', () => {
         />,
       )
 
-      expect(await screen.findByText('No products are connected yet')).toBeInTheDocument()
+      expect(await screen.findByText('No programs yet')).toBeInTheDocument()
       await waitFor(() => expect(window.location.hash).toBe('#performance'))
       expect(screen.getByRole('navigation', { name: 'Partner navigation' })).toBeInTheDocument()
       expect(screen.queryByRole('navigation', { name: 'Admin navigation' })).not.toBeInTheDocument()
@@ -607,7 +609,7 @@ describe('live partner session shell', () => {
       />,
     )
 
-    expect(await screen.findByText('No products are connected yet')).toBeInTheDocument()
+    expect(await screen.findByText('No programs yet')).toBeInTheDocument()
     await waitFor(() => expect(window.location.hash).toBe('#performance'))
     expect(screen.getByRole('navigation', { name: 'Partner navigation' })).toBeInTheDocument()
     expect(screen.queryByRole('navigation', { name: 'Admin navigation' })).not.toBeInTheDocument()
@@ -744,7 +746,7 @@ describe('live partner session shell', () => {
 
     await user.click(screen.getByRole('button', { name: 'Open partner dashboard' }))
 
-    expect(await screen.findByText('No products are connected yet')).toBeInTheDocument()
+    expect(await screen.findByText('No programs yet')).toBeInTheDocument()
     expect(window.location.hash).toBe('#performance')
   })
 
@@ -807,7 +809,7 @@ describe('live partner session shell', () => {
 
     expect(service.confirmSignUp).toHaveBeenCalledWith('confirmation-secret')
     expect(screen.getByRole('heading', { name: 'Confirming your email…' })).toBeInTheDocument()
-    expect(await screen.findByText('No products are connected yet')).toBeInTheDocument()
+    expect(await screen.findByText('No programs yet')).toBeInTheDocument()
     await waitFor(() => expect(window.location.hash).toBe('#performance'))
     expect(window.location.search).toBe('?campaign=qa')
     expect(window.location.href).not.toContain('confirmation-secret')
@@ -837,7 +839,7 @@ describe('live partner session shell', () => {
       </StrictMode>,
     )
 
-    expect(await screen.findByText('No products are connected yet')).toBeInTheDocument()
+    expect(await screen.findByText('No programs yet')).toBeInTheDocument()
     expect(service.confirmSignUp).toHaveBeenCalledOnce()
     expect(window.location.href).not.toContain('single-use-confirmation')
   })
@@ -962,7 +964,7 @@ describe('live partner session shell', () => {
     ).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Open partner dashboard' }))
 
-    expect(await screen.findByText('No products are connected yet')).toBeInTheDocument()
+    expect(await screen.findByText('No programs yet')).toBeInTheDocument()
     expect(window.location.hash).toBe('#performance')
   })
 
@@ -1005,7 +1007,7 @@ describe('live partner session shell', () => {
     )
     expect(safeError.closest('[role="alert"]')).toBeInTheDocument()
     expect(screen.queryByText(/service-role secret/i)).not.toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: 'Performance.' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Performance' })).toBeInTheDocument()
   })
 })
 

@@ -1,0 +1,755 @@
+/*
+ * KissMyApps Partners: the creator side, drawn with the merchant console's tokens and parts
+ * (merchant.css) so both sides read as one product. Only what the partner pages add is here,
+ * every class prefixed pa-.
+ */
+
+/* Shell ------------------------------------------------------------------------------------ */
+
+.pa-sidebar-foot {
+  display: grid;
+  gap: 6px;
+  margin-top: auto;
+}
+.pa-sidebar-foot .mc-account {
+  margin-top: 0;
+}
+.pa-support-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  color: var(--mc-muted);
+  transition:
+    background-color 150ms ease-out,
+    color 150ms ease-out;
+}
+.pa-support-link:hover {
+  background: var(--mc-hover);
+  color: var(--mc-text);
+}
+.pa-support-link[aria-current='page'] {
+  background: var(--mc-surface);
+  color: var(--mc-text);
+  font-weight: 500;
+}
+.pa-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  max-width: 1320px;
+  margin-right: auto;
+  margin-left: auto;
+}
+
+@media (max-width: 1024px) {
+  .pa-app .mc-sheet .pa-support-link {
+    height: 44px;
+    font-size: 15px;
+  }
+}
+
+/* Layout helpers ---------------------------------------------------------------------------- */
+
+.pa-stack {
+  display: grid;
+  align-content: start;
+  gap: var(--mc-gap);
+  min-width: 0;
+}
+/* Panels in a column keep their own height; only side-by-side panels match. */
+.pa-app .mc-grid > .pa-stack > .mc-panel {
+  height: auto;
+}
+.pa-stack.is-stale {
+  opacity: 0.55;
+  transition: opacity 150ms ease-out;
+}
+.pa-strong {
+  color: var(--mc-text);
+  font-weight: 600;
+}
+.pa-small {
+  font-size: 13px;
+  line-height: 18px;
+}
+.pa-inset {
+  margin: 4px 16px 16px;
+}
+.pa-self-start {
+  align-self: flex-start;
+}
+.pa-struck {
+  color: var(--mc-muted);
+  text-decoration: line-through;
+}
+.pa-panel-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A sentence that something is off: paused, a budget used up. */
+.pa-notice {
+  padding: 10px 14px;
+  border-radius: var(--mc-radius-inner);
+  background: rgba(255, 196, 107, 0.1);
+  color: var(--mc-warning);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* No program yet, nothing earned yet: one sentence and the next step. */
+.pa-join {
+  align-items: flex-start;
+  gap: 10px;
+  padding: 28px 24px;
+}
+.pa-join h2 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.pa-join p {
+  max-width: 56ch;
+  margin-bottom: 6px;
+  font-size: 15px;
+  line-height: 22px;
+}
+
+.pa-failed {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 14px;
+}
+.pa-failed > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--mc-negative);
+}
+.pa-failed > div {
+  display: grid;
+  flex: 1 1 280px;
+  gap: 4px;
+}
+.pa-failed h2 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+/* Tables: a row's name is its header cell, drawn as a cell, not as a column heading. */
+.pa-app .mc-table tbody th {
+  height: auto;
+  padding: 12px 16px;
+  border-top: 1px solid var(--mc-rule);
+  border-bottom: 0;
+  color: var(--mc-text);
+  font-size: 14px;
+  font-weight: 400;
+  white-space: normal;
+}
+.pa-app .mc-table tbody th:first-child {
+  padding-left: 20px;
+}
+.pa-app .mc-table tbody tr:first-child th {
+  border-top: 0;
+}
+.pa-app .mc-table tbody tr:hover th {
+  background: var(--mc-row-hover);
+}
+.pa-app .mc-table .pa-row-action {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+}
+.pa-app .mc-table .mc-btn {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.pa-app .mc-table td .mc-sub,
+.pa-app .mc-table th .mc-sub {
+  font-weight: 400;
+}
+
+/* Figures ----------------------------------------------------------------------------------- */
+
+.pa-app .pa-kpis-2 {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.pa-app dd {
+  margin: 0;
+}
+.pa-figures .mc-kpi-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Performance: the program's money beside the channels. */
+.pa-money-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.pa-money-figures > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.pa-money-figures dt {
+  color: var(--mc-muted);
+  font-size: 13px;
+}
+.pa-money-figures dd {
+  margin: 0;
+  font-size: 20px;
+  line-height: 28px;
+  white-space: nowrap;
+}
+.pa-latest {
+  display: grid;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--mc-rule);
+}
+.pa-latest h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.pa-latest ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pa-latest li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 12px;
+}
+.pa-latest-what {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--mc-muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pa-latest-amount {
+  font-weight: 600;
+  text-align: right;
+}
+.pa-latest li > .mc-pill {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.pa-latest li.is-returned .pa-latest-amount {
+  color: var(--mc-muted);
+  text-decoration: line-through;
+}
+
+/* Links ------------------------------------------------------------------------------------- */
+
+.pa-link-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 16px;
+  border: 1px solid var(--mc-control);
+  border-radius: var(--mc-radius-inner);
+  background: var(--mc-field);
+}
+.pa-link-url,
+.pa-code {
+  flex: 1 1 260px;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+.pa-code {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.pa-channels {
+  display: grid;
+  gap: 6px;
+}
+.pa-channels h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.pa-channels > p {
+  font-size: 13px;
+  line-height: 18px;
+}
+.pa-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.pa-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--mc-control);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--mc-text);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease-out,
+    border-color 150ms ease-out;
+}
+.pa-chip:hover {
+  background: var(--mc-surface);
+}
+.pa-chip.is-copied {
+  border-color: var(--mc-positive);
+  color: var(--mc-positive);
+}
+.pa-chip.is-add {
+  border-style: dashed;
+  color: var(--mc-muted);
+}
+.pa-chip.is-add:hover {
+  color: var(--mc-text);
+}
+/* A chip that is a checkbox: the box itself is hidden, the chip shows its state. */
+label.pa-chip {
+  position: relative;
+}
+label.pa-chip input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+label.pa-chip.is-on {
+  border-color: var(--mc-text);
+  background: var(--mc-raised);
+}
+label.pa-chip:has(input:focus-visible) {
+  outline: 2px solid var(--mc-link);
+  outline-offset: 2px;
+}
+.pa-by-hand {
+  padding: 10px 14px;
+  border-radius: var(--mc-radius-inner);
+  background: var(--mc-well);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+.pa-by-hand .mc-mono {
+  user-select: all;
+}
+.pa-add-link {
+  margin-top: 10px;
+  max-width: 560px;
+}
+.pa-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pa-add-row input {
+  flex: 1 1 220px;
+  width: auto;
+}
+.pa-add-row .mc-btn {
+  height: 40px;
+}
+.pa-address {
+  overflow-wrap: anywhere;
+}
+.pa-confirm {
+  display: inline-flex;
+  gap: 6px;
+}
+
+/* Earnings ---------------------------------------------------------------------------------- */
+
+/* The payout account keeps its own parts; the panel is its frame. */
+.pa-payout-account .pe-account {
+  padding: 0;
+  border: 0;
+}
+.pa-payout-account .pe-btn,
+.pa-records .pe-btn {
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--mc-raised);
+  color: var(--mc-text);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+.pa-payout-account .pe-btn:hover:not(:disabled),
+.pa-records .pe-btn:hover:not(:disabled) {
+  background: var(--mc-control);
+}
+.pa-payout-account .pe-btn-primary {
+  background: #ffffff;
+  color: #111111;
+}
+.pa-payout-account .pe-btn-primary:hover:not(:disabled) {
+  background: #e4e4e7;
+}
+.pa-payout-account .pe-field input,
+.pa-payout-account .pe-field select {
+  min-height: 40px;
+  border-color: var(--mc-control);
+  border-radius: var(--mc-radius-inner);
+  background: var(--mc-field);
+  font-family: inherit;
+}
+
+.pa-records {
+  gap: 4px;
+}
+.pa-records .program-activity,
+.pa-records .pe-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--mc-rule);
+}
+.pa-records .mc-panel-head + .program-activity {
+  border-top: 0;
+}
+.pa-records .program-activity > button,
+.pa-records .pe-list > button {
+  justify-self: start;
+  width: auto;
+}
+.pa-records ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pa-records li {
+  padding: 8px 0;
+  border-top: 1px solid var(--mc-rule);
+  color: var(--mc-text);
+  line-height: 20px;
+}
+.pa-records li small {
+  color: var(--mc-muted);
+}
+.pa-records li a,
+.pa-records a {
+  color: var(--mc-link);
+}
+.pa-records input,
+.pa-records select,
+.pa-records textarea {
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--mc-control);
+  border-radius: var(--mc-radius-inner);
+  background: var(--mc-field);
+  color: var(--mc-text);
+}
+.pa-records form button,
+.pa-records p > button,
+.pa-records .program-activity > button + * button {
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--mc-raised);
+  color: var(--mc-text);
+  font-weight: 600;
+}
+
+.pa-maths {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  border-radius: var(--mc-radius-inner);
+  background: var(--mc-field);
+}
+.pa-maths > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 14px;
+}
+.pa-maths > div + div {
+  border-top: 1px solid var(--mc-rule);
+}
+.pa-maths dt {
+  color: var(--mc-muted);
+}
+.pa-maths dd {
+  margin: 0;
+  text-align: right;
+}
+.pa-maths-total dt,
+.pa-maths-total dd {
+  color: var(--mc-text);
+  font-weight: 600;
+}
+.pa-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pa-steps li {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-left: 18px;
+}
+.pa-steps li::before {
+  position: absolute;
+  top: 7px;
+  left: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mc-control);
+  content: '';
+}
+.pa-steps li:last-child::before {
+  background: var(--mc-text);
+}
+.pa-steps time {
+  color: var(--mc-muted);
+  white-space: nowrap;
+}
+.pa-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Account ----------------------------------------------------------------------------------- */
+
+.pa-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+  margin: 0;
+}
+.pa-facts > div {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+}
+.pa-facts-wide {
+  grid-column: 1 / -1;
+}
+.pa-facts dt {
+  color: var(--mc-muted);
+  font-size: 13px;
+}
+.pa-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.pa-app .mc-span-4 .pa-facts {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pa-form {
+  gap: 20px;
+}
+.pa-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 20px;
+}
+.pa-control {
+  gap: 8px;
+}
+.pa-control > .mc-control-label,
+.pa-control.mc-select > label,
+.pa-control .mc-select > label {
+  color: var(--mc-text);
+  font-size: 14px;
+  font-weight: 500;
+}
+.pa-control .mc-select,
+.pa-control .mc-select-box {
+  display: flex;
+  width: 100%;
+}
+.pa-control > .mc-segmented {
+  align-self: flex-start;
+}
+.pa-channel-choices legend {
+  margin-bottom: 4px;
+}
+.pa-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Support ----------------------------------------------------------------------------------- */
+
+.pa-faq details {
+  border-top: 1px solid var(--mc-rule);
+}
+.pa-faq details:first-child {
+  border-top: 0;
+}
+.pa-faq summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 12px 20px;
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+}
+.pa-faq summary::-webkit-details-marker {
+  display: none;
+}
+.pa-faq summary::after {
+  flex: none;
+  color: var(--mc-muted);
+  content: '+';
+  font-size: 18px;
+  line-height: 1;
+}
+.pa-faq details[open] summary::after {
+  content: '−';
+}
+.pa-faq summary:hover {
+  background: var(--mc-row-hover);
+}
+.pa-faq details p {
+  max-width: 68ch;
+  padding: 0 20px 16px;
+  color: var(--mc-muted);
+  line-height: 22px;
+}
+
+/* Marketplace: its own cards, under the dashboard's page title. */
+.pa-marketplace .page-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 24px;
+  margin-bottom: 8px;
+}
+.pa-marketplace .page-heading h1 {
+  color: var(--mc-text);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 32px;
+  letter-spacing: -0.01em;
+  outline: none;
+}
+.pa-marketplace .page-heading p:not(.eyebrow) {
+  margin-top: 6px;
+  color: var(--mc-muted);
+  font-size: 15px;
+  line-height: 22px;
+}
+.pa-marketplace .heading-dot {
+  display: none;
+}
+
+/* Phones ------------------------------------------------------------------------------------ */
+
+@media (max-width: 900px) {
+  .pa-form-grid,
+  .pa-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .pa-app .mc-table tbody th,
+  .pa-app .mc-table tbody th:first-child {
+    grid-column: 1 / -1;
+    padding: 0;
+    border: 0;
+  }
+  .pa-app .mc-table tbody tr:hover th {
+    background: none;
+  }
+  .pa-app .mc-table .pa-row-action,
+  .pa-app .mc-table tbody td.pa-row-action:last-child {
+    grid-column: 1 / -1;
+    width: auto;
+    text-align: left;
+  }
+  .pa-app .mc-table .pa-row-action:empty {
+    display: none;
+  }
+  .pa-app .mc-table tbody td.is-num {
+    text-align: left;
+  }
+  .pa-app .mc-table td.pa-strong::before {
+    font-weight: 400;
+  }
+  .pa-records .pe-btn {
+    width: auto;
+  }
+  .pa-money-figures dd {
+    font-size: 18px;
+  }
+}
+
+@media (max-width: 640px) {
+  .pa-app .mc-kpi.is-lead .mc-kpi-value {
+    font-size: 26px;
+    line-height: 32px;
+  }
+  .pa-marketplace .page-heading h1 {
+    font-size: 24px;
+    line-height: 30px;
+  }
+  .pa-link-main {
+    padding: 12px;
+  }
+  .pa-link-main .mc-btn {
+    width: 100%;
+  }
+  .pa-join {
+    padding: 20px 16px;
+  }
+  .pa-faq summary {
+    padding: 12px 16px;
+  }
+  .pa-faq details p {
+    padding: 0 16px 14px;
+  }
+}
+
+/* "Showing 10 of 24" under a table that runs to the panel's edges. */
+.pa-app .mc-panel-flush > .mc-list-foot {
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--mc-rule);
+}
