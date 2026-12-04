@@ -697,7 +697,7 @@ Deno.test("a Checkout Session payment tagged by client_reference_id is read in o
   );
   const { body } = await f.run();
   assertEquals(f.stripe.reads, [
-    "/v1/checkout/sessions/cs_live_1?expand[]=payment_intent.latest_charge.balance_transaction",
+    "/v1/checkout/sessions/cs_live_1?expand[]=payment_intent.latest_charge.balance_transaction&expand[]=line_items",
   ]);
   assertEquals(f.sales, [{
     ...reference(r),
@@ -776,7 +776,7 @@ Deno.test("the three receipts of a subscription checkout resolve to one PaymentI
   assertEquals(f.stripe.reads, [
     "/v1/payment_intents/pi_1?expand[]=latest_charge.balance_transaction&expand[]=customer",
     "/v1/invoice_payments?invoice=in_1&status=paid&limit=10&expand[]=data.invoice",
-    "/v1/checkout/sessions/cs_live_1?expand[]=payment_intent.latest_charge.balance_transaction",
+    "/v1/checkout/sessions/cs_live_1?expand[]=payment_intent.latest_charge.balance_transaction&expand[]=line_items",
   ]);
   assertEquals(f.sales.map((sale) => sale.payment_intent_id), [
     "pi_1",
@@ -1591,7 +1591,7 @@ Deno.test("a Checkout Session paid with a promotion code hands the code to the s
   );
   const { body } = await f.run();
   assertEquals(f.stripe.reads, [
-    "/v1/checkout/sessions/cs_live_1?expand[]=payment_intent.latest_charge.balance_transaction",
+    "/v1/checkout/sessions/cs_live_1?expand[]=payment_intent.latest_charge.balance_transaction&expand[]=line_items",
   ]);
   assertEquals(f.sales.length, 1);
   assertEquals(f.sales[0].promotion_code_id, PROMO);
@@ -1643,9 +1643,9 @@ Deno.test("a session discount whose code the session does not name is read from 
   );
   await f.run();
   assertEquals(f.stripe.reads, [
-    "/v1/checkout/sessions/cs_live_1?expand[]=payment_intent.latest_charge.balance_transaction",
+    "/v1/checkout/sessions/cs_live_1?expand[]=payment_intent.latest_charge.balance_transaction&expand[]=line_items",
     "/v1/checkout/sessions/cs_live_1?expand[]=total_details.breakdown",
-    "/v1/checkout/sessions/cs_live_2?expand[]=payment_intent.latest_charge.balance_transaction",
+    "/v1/checkout/sessions/cs_live_2?expand[]=payment_intent.latest_charge.balance_transaction&expand[]=line_items",
   ]);
   assertEquals(f.sales[0].promotion_code_id, PROMO);
   assert(!("promotion_code_id" in f.sales[1]));
@@ -1771,4 +1771,193 @@ Deno.test("a promotion code that is not a promotion code id is never passed on",
   await f.run();
   assertEquals(f.sales.length, 2);
   for (const sale of f.sales) assert(!("promotion_code_id" in sale));
+});
+
+// Rates per product: what was bought goes to the sale call ---------------------
+
+/** Line items as a Checkout Session lists them when they are expanded. */
+function sessionLines(...items: [price: string, product: string][]): Json {
+  return {
+    object: "list",
+    has_more: false,
+    data: items.map(([price, product], n) => ({
+      id: `li_${n}`,
+      object: "item",
+      amount_total: 4900,
+      price: { id: price, object: "price", product, unit_amount: 4900 },
+    })),
+  };
+}
+
+/** Invoice lines as the pinned version writes them. */
+function invoiceLines(...items: [price: string, product: string][]): Json {
+  return {
+    object: "list",
+    has_more: false,
+    data: items.map(([price, product], n) => ({
+      id: `il_${n}`,
+      object: "line_item",
+      amount: 4900,
+      pricing: {
+        type: "price_details",
+        price_details: { price, product },
+        unit_amount_decimal: "4900",
+      },
+    })),
+  };
+}
+
+Deno.test("a Checkout Session hands its kma_offer and its line items to the sale call, in the same read", async () => {
+  const r = receipt("checkout.session.completed", "cs_live_1");
+  const f = fixture([r]);
+  f.stripe.add(
+    ...payment("1"),
+    session("1", {
+      metadata: { kma_click: CLICK, kma_offer: " marathon " },
+      line_items: sessionLines(["price_Marathon2027", "prod_Marathon"], [
+        "price_Workbook",
+        "prod_Marathon",
+      ]),
+    }),
+  );
+  const { body } = await f.run();
+  assertEquals(f.stripe.reads, [
+    "/v1/checkout/sessions/cs_live_1?expand[]=payment_intent.latest_charge.balance_transaction&expand[]=line_items",
+  ]);
+  assertEquals(f.sales[0].kma_offer, "marathon");
+  assertEquals(f.sales[0].product_refs, [
+    "price_Marathon2027",
+    "prod_Marathon",
+    "price_Workbook",
+  ]);
+  assertEquals(outcomes(f), [`${r.event_id}: done recorded`]);
+  assertNothingSensitive(f, body);
+});
+
+Deno.test("a PaymentIntent names its own kma_offer first and never lists line items", async () => {
+  const f = fixture([
+    receipt("payment_intent.succeeded", "pi_1"),
+    receipt("checkout.session.completed", "cs_live_1"),
+    receipt("payment_intent.succeeded", "pi_2"),
+  ]);
+  f.stripe.add(
+    ...payment("1", { intent: { metadata: { kma_offer: "premium" } } }),
+    session("1", {
+      metadata: { kma_offer: "marathon" },
+      line_items: sessionLines(["price_PremiumMonthly", "prod_Premium"]),
+    }),
+    // A PaymentIntent that names nothing hands nothing on.
+    ...payment("2"),
+  );
+  await f.run();
+  assertEquals(f.sales[0].kma_offer, "premium");
+  assert(!("product_refs" in f.sales[0]));
+  assertEquals(f.sales[1].kma_offer, "premium");
+  assertEquals(f.sales[1].product_refs, [
+    "price_PremiumMonthly",
+    "prod_Premium",
+  ]);
+  assert(!("kma_offer" in f.sales[2]) && !("product_refs" in f.sales[2]));
+});
+
+Deno.test("a subscription names its product on the invoice lines and its kma_offer on the subscription", async () => {
+  const f = fixture([
+    receipt("invoice.paid", "in_1", { payment_intent_id: null }),
+    receipt("checkout.session.completed", "cs_live_1", {
+      payment_intent_id: null,
+    }),
+  ]);
+  f.stripe.add(
+    ...payment("1", { intent: { customer: "cus_Buyer1", metadata: {} } }),
+    ...invoice("1", "pi_1", {
+      lines: invoiceLines(["price_PremiumMonthly", "prod_Premium"]),
+      parent: {
+        type: "subscription_details",
+        subscription_details: {
+          subscription: "sub_1",
+          metadata: { kma_click: CLICK, kma_offer: "premium" },
+        },
+      },
+    }),
+    session("1", {
+      mode: "subscription",
+      payment_intent: null,
+      invoice: "in_1",
+      subscription: "sub_1",
+      customer: "cus_Buyer1",
+      metadata: {},
+      line_items: sessionLines(["price_PremiumMonthly", "prod_Premium"], [
+        "price_SetupFee",
+        "prod_Setup",
+      ]),
+    }),
+  );
+  await f.run();
+  assertEquals(f.sales[0].kma_offer, "premium");
+  assertEquals(f.sales[0].product_refs, [
+    "price_PremiumMonthly",
+    "prod_Premium",
+  ]);
+  // The session's own line items first, then what only the invoice names.
+  assertEquals(f.sales[1].kma_offer, "premium");
+  assertEquals(f.sales[1].product_refs, [
+    "price_PremiumMonthly",
+    "prod_Premium",
+    "price_SetupFee",
+    "prod_Setup",
+  ]);
+  // Older invoice lines name their price directly.
+  const g = fixture([
+    receipt("invoice.paid", "in_2", { payment_intent_id: null }),
+  ]);
+  g.stripe.add(
+    ...payment("2"),
+    ...invoice("2", "pi_2", {
+      lines: {
+        object: "list",
+        data: [{
+          id: "il_old",
+          price: { id: "price_Old", product: "prod_Old" },
+        }],
+      },
+    }),
+  );
+  await g.run();
+  assertEquals(g.sales[0].product_refs, ["price_Old", "prod_Old"]);
+});
+
+Deno.test("a kma_offer or a line item that cannot be a product code is never passed on", async () => {
+  const f = fixture([
+    receipt("checkout.session.completed", "cs_live_1"),
+    receipt("checkout.session.completed", "cs_live_2"),
+  ]);
+  f.stripe.add(
+    ...payment("1"),
+    session("1", {
+      metadata: { kma_offer: "has spaces" },
+      line_items: {
+        object: "list",
+        data: [
+          { price: { id: "price ok?", product: 42 } },
+          "li_not_an_object",
+          { price: null },
+          ...Array.from({ length: 30 }, (_, n) => ({
+            price: { id: `price_${n}`, product: "prod_Same" },
+          })),
+        ],
+      },
+    }),
+    ...payment("2"),
+    session("2", { metadata: { kma_offer: 42 }, line_items: "not a list" }),
+  );
+  await f.run();
+  assert(!("kma_offer" in f.sales[0]));
+  const refs = f.sales[0].product_refs as string[];
+  assertEquals(refs.length, 20);
+  assertEquals(refs.slice(0, 3), [
+    "price_0",
+    "prod_Same",
+    "price_1",
+  ]);
+  assert(!("kma_offer" in f.sales[1]) && !("product_refs" in f.sales[1]));
 });

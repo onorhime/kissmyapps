@@ -3,9 +3,10 @@
 // requests only. Written for the pinned STRIPE_API_VERSION: an invoice no
 // longer names its PaymentIntent (its payments are listed by
 // /v1/invoice_payments) and its subscription sits under `parent`.
-// Only identifiers, amounts, the creator tag, the promotion code the buyer used
-// and, for one database call, the buyer's email leave this file. Nothing here
-// logs.
+// Only identifiers, amounts, the creator tag, the merchant's product code
+// (kma_offer) and the price and product ids of the line items, the promotion
+// code the buyer used and, for one database call, the buyer's email leave this
+// file. Nothing here logs.
 import {
   STRIPE_API_VERSION,
   stripeRequestSignal,
@@ -52,6 +53,18 @@ export interface SaleFacts {
    * payment brings it.
    */
   promotion_code_id?: string;
+  /**
+   * The merchant's own name for what was bought: `metadata.kma_offer` on the
+   * PaymentIntent, else the Checkout Session or invoice (or its
+   * subscription). Left out when none says.
+   */
+  kma_offer?: string;
+  /**
+   * The Stripe price and product ids of the line items of the Checkout
+   * Session or invoice, in order, once each, at most 20. Left out when there
+   * are none: a PaymentIntent on its own never lists them.
+   */
+  product_refs?: string[];
 }
 
 export interface SaleEventFact {
@@ -111,6 +124,10 @@ const BILLING_REASON = /^[a-z_]{1,60}$/;
 const CLICK_ID = /^[A-Za-z0-9_-]{16,128}$/;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const PROMOTION_CODE = /^promo_[A-Za-z0-9]{1,250}$/;
+// What a merchant can name a product by: its kma_offer, a Stripe price or
+// product id, an app store product id. record_program_sale takes the same.
+const PRODUCT_CODE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
+const MAX_PRODUCT_REFS = 20;
 
 const EXPAND_CHARGE_FEE = "latest_charge.balance_transaction";
 
@@ -148,6 +165,72 @@ function metadataTag(holder: unknown): string | null {
   return typeof tag === "string" && CLICK_ID.test(tag) ? tag : null;
 }
 
+/** The merchant's kma_offer, trimmed, when it can be a product code. */
+function metadataOffer(holder: unknown): string | null {
+  const metadata = isPlainObject(holder) && isPlainObject(holder.metadata)
+    ? holder.metadata
+    : null;
+  const offer = metadata && Object.hasOwn(metadata, "kma_offer")
+    ? metadata.kma_offer
+    : null;
+  if (typeof offer !== "string") return null;
+  const trimmed = offer.trim();
+  return PRODUCT_CODE.test(trimmed) ? trimmed : null;
+}
+
+/** An id that can be a product code, or the id of the object itself. */
+function productCode(value: unknown): string | null {
+  const id = isPlainObject(value) ? value.id : value;
+  return typeof id === "string" && PRODUCT_CODE.test(id) ? id : null;
+}
+
+/** Adds codes to a list, in order, once each, up to the limit. */
+function addRefs(refs: string[], values: readonly unknown[]): string[] {
+  const out = [...refs];
+  for (const value of values) {
+    const code = productCode(value);
+    if (code !== null && !out.includes(code) && out.length < MAX_PRODUCT_REFS) {
+      out.push(code);
+    }
+  }
+  return out;
+}
+
+/** What each line of a Stripe list names, read by `read`. */
+function lineRefs(list: unknown, read: (line: Json) => unknown[]): string[] {
+  const lines = isPlainObject(list) && Array.isArray(list.data)
+    ? list.data
+    : [];
+  let refs: string[] = [];
+  for (const line of lines) {
+    if (isPlainObject(line)) refs = addRefs(refs, read(line));
+  }
+  return refs;
+}
+
+/** A Checkout Session's line items (when expanded): each price and product. */
+function sessionRefs(session: Json): string[] {
+  return lineRefs(session.line_items, (line) => {
+    const price = isPlainObject(line.price) ? line.price : null;
+    return [price, price?.product];
+  });
+}
+
+/**
+ * An invoice's lines: `pricing.price_details` names the price and product
+ * (the pinned version); `price` is read too for lines written the older way.
+ */
+function invoiceRefs(invoice: Json): string[] {
+  return lineRefs(invoice.lines, (line) => {
+    const pricing = isPlainObject(line.pricing) ? line.pricing : null;
+    const details = pricing && isPlainObject(pricing.price_details)
+      ? pricing.price_details
+      : null;
+    const price = isPlainObject(line.price) ? line.price : null;
+    return [details?.price, details?.product, price, price?.product];
+  });
+}
+
 /** The object must be the live one that was asked for. */
 function requireObject(value: Json, type: string, id: string): void {
   if (value.object !== type || value.id !== id) {
@@ -180,6 +263,8 @@ interface PaymentContext {
   reference_tag?: string | null;
   email?: string | null;
   promotion_code_id?: string | null;
+  metadata_offer?: string | null;
+  product_refs?: string[];
 }
 
 /** A Discount object's promotion code, when the discount came from one. */
@@ -288,6 +373,8 @@ function invoiceContext(invoice: Json): PaymentContext {
     metadata_tag: metadataTag(invoice) ?? metadataTag(details),
     email: emailAddress(invoice.customer_email),
     promotion_code_id: invoiceCode(invoice),
+    metadata_offer: metadataOffer(invoice) ?? metadataOffer(details),
+    product_refs: invoiceRefs(invoice),
   };
 }
 
@@ -418,7 +505,11 @@ export class StripeReader {
     const session = await this.get(
       receipt.account_id,
       `/v1/checkout/sessions/${encodeURIComponent(receipt.object_id)}`,
-      [["expand[]", `payment_intent.${EXPAND_CHARGE_FEE}`]],
+      // The line items come with the same read: they say what was bought.
+      [["expand[]", `payment_intent.${EXPAND_CHARGE_FEE}`], [
+        "expand[]",
+        "line_items",
+      ]],
     );
     requireObject(session, "checkout.session", receipt.object_id);
     requireSameMoney(receipt, session.amount_total, session.currency);
@@ -448,6 +539,8 @@ export class StripeReader {
       email: emailAddress(details?.email) ??
         emailAddress(session.customer_email),
       promotion_code_id: sessionCode(session),
+      metadata_offer: metadataOffer(session),
+      product_refs: sessionRefs(session),
     };
     // A one-off payment names its PaymentIntent; a subscription names its invoice.
     let intent: unknown = session.payment_intent;
@@ -467,6 +560,12 @@ export class StripeReader {
         email: context.email ?? found.context.email,
         promotion_code_id: context.promotion_code_id ??
           found.context.promotion_code_id,
+        metadata_offer: context.metadata_offer ??
+          found.context.metadata_offer,
+        product_refs: addRefs(
+          context.product_refs ?? [],
+          found.context.product_refs ?? [],
+        ),
       };
     }
     // A discount whose code the session does not name: read the breakdown,
@@ -610,6 +709,8 @@ export class StripeReader {
     const metadataTagFound = metadataTag(intent) ?? context.metadata_tag ??
       null;
     const tag = metadataTagFound ?? context.reference_tag ?? null;
+    const offer = metadataOffer(intent) ?? context.metadata_offer ?? null;
+    const refs = context.product_refs ?? [];
     return {
       livemode: true,
       payment_intent_id: intentId,
@@ -640,6 +741,8 @@ export class StripeReader {
       ...(context.promotion_code_id
         ? { promotion_code_id: context.promotion_code_id }
         : {}),
+      ...(offer !== null ? { kma_offer: offer } : {}),
+      ...(refs.length > 0 ? { product_refs: refs } : {}),
     };
   }
 
