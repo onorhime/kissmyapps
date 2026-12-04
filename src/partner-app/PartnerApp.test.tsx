@@ -14,6 +14,8 @@ import { linksSampleFixture } from '../features/partner/links/links.fixture'
 import { readPartnerMarketplace } from '../features/partner/marketplace/programs'
 import { readProgramPerformance } from '../features/partner/performance/performance'
 import { performanceFixture } from '../features/partner/performance/performance.fixture'
+import { readProgramSteps } from '../features/partner/performance/steps'
+import { stepsBackendFixture } from '../features/partner/performance/steps-backend.fixture'
 import { PartnerApp } from './PartnerApp'
 import { currentAddress, parsePartnerRoute } from './routes'
 
@@ -294,6 +296,40 @@ describe('the partner pages', () => {
       'href',
       '#earnings',
     )
+  })
+
+  it('shows the steps the brand chose, counted for the creator’s own visitors', async () => {
+    const getProgramSteps = vi.fn(async () =>
+      result(readProgramSteps(stepsBackendFixture.partner_program_steps_shown)),
+    )
+    open('#performance', gateway({ getProgramSteps }).gateway)
+
+    const panel = (await screen.findByRole('heading', { name: 'Steps after the click' })).closest(
+      'section',
+    )!
+    expect(getProgramSteps).toHaveBeenCalledWith({ slug: 'speaksix', days: 30 })
+    const rows = within(panel).getAllByRole('listitem')
+    expect(rows.map((row) => row.textContent)).toEqual([
+      'Clicks on your links4clicks',
+      '1Step 1: Account created75% of clicks3people',
+      '2Step 2: Trial started33% of “Account created”1person',
+      '3Step 3: Subscription started0% of “Trial started”0people',
+    ])
+    expect(within(panel).getByText(/within 7 days of the first/)).toBeInTheDocument()
+    expect(within(panel).getByText(/never who the people are/)).toBeInTheDocument()
+  })
+
+  it('shows no steps while the brand shows none', async () => {
+    open(
+      '#performance',
+      gateway({
+        getProgramSteps: async () =>
+          result(readProgramSteps(stepsBackendFixture.partner_program_steps_none), 'empty'),
+      }).gateway,
+    )
+
+    expect(await screen.findByRole('table', { name: 'By channel' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Steps after the click' })).toBeNull()
   })
 
   it('asks a creator with no program to join one', async () => {

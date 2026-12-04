@@ -48,6 +48,7 @@ import type {
 } from '../../features/partner/performance/performance'
 import { useProgramPerformance } from '../../features/partner/performance/useProgramPerformance'
 import { JoinFirst, LoadFailed } from './shared'
+import { StepsPanel } from './Steps'
 import { pillTone } from './words'
 
 /**
@@ -135,6 +136,7 @@ export function PerformancePage({ gateway }: { gateway: PartnerDataGateway }) {
 
       {answer && program && (
         <Results
+          gateway={gateway}
           answer={answer}
           program={program}
           stale={state.status === 'ready' && state.loading}
@@ -156,10 +158,12 @@ function withShown(programs: readonly PerformanceProgram[], shown: PerformancePr
 }
 
 function Results({
+  gateway,
   answer,
   program,
   stale,
 }: {
+  gateway: PartnerDataGateway
   answer: ProgramPerformance
   program: PerformanceProgram
   stale: boolean
@@ -178,6 +182,12 @@ function Results({
       )}
       <Figures answer={answer} currency={program.currency} earnFrom={earnFrom} />
       <DailyChart key={earnFrom} answer={answer} program={program} earnFrom={earnFrom} />
+      <StepsPanel
+        gateway={gateway}
+        slug={program.slug}
+        days={answer.days}
+        programName={program.name}
+      />
       <div className="mc-grid">
         <div className="mc-span-8 pa-stack">
           <Channels answer={answer} currency={program.currency} earnFrom={earnFrom} />

@@ -8011,3 +8011,22 @@ ul.mc-panel.mc-crt-list > li:first-child {
   display: grid;
   gap: 0.3rem;
 }
+
+/* A saved funnel shown to the program's creators: what it does beside its switch. */
+.mc-creator-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 16px;
+}
+.mc-creator-steps-text {
+  display: grid;
+  gap: 4px;
+  max-width: 72ch;
+}
+.mc-creator-steps-text strong {
+  font-weight: 600;
+}
+.mc-creator-steps .mc-switch {
+  margin-top: 2px;
+}

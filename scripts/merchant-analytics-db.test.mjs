@@ -7,7 +7,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -37,7 +45,10 @@ const suites = [
   ['68_merchant_attribution_links.sql', /^ok \d+ merchant attribution link assertions$/m],
   ['69_workspace_stripe_connect.sql', /^ok \d+ workspace stripe connect assertions$/m],
   ['70_merchant_payment_events.sql', /^ok \d+ merchant payment event assertions$/m],
-  ['71_merchant_event_active_connection.sql', /^ok \d+ merchant event active connection assertions$/m],
+  [
+    '71_merchant_event_active_connection.sql',
+    /^ok \d+ merchant event active connection assertions$/m,
+  ],
   ['72_affiliate_programs.sql', /^ok \d+ affiliate program assertions$/m],
   ['73_program_sales.sql', /^ok \d+ program sales assertions$/m],
   ['74_analytics_creator_click.sql', /^ok \d+ analytics creator click assertions$/m],
@@ -63,6 +74,7 @@ const suites = [
   ['94_attribution_costs.sql', /^ok \d+ attribution cost assertions$/m],
   ['95_attribution_roi.sql', /^ok \d+ attribution roi assertions$/m],
   ['96_program_refund_recovery.sql', /^ok \d+ program refund recovery assertions$/m],
+  ['97_program_creator_steps.sql', /^ok \d+ program creator steps assertions$/m],
 ]
 
 const bin = postgresBin()

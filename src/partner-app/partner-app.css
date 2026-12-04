@@ -753,3 +753,16 @@ label.pa-chip:has(input:focus-visible) {
   padding: 12px 20px 16px;
   border-top: 1px solid var(--mc-rule);
 }
+
+/* Steps after the click: the brand's funnel for the people this creator sent. */
+.pa-stack:not(.is-stale) .pa-journey.is-stale .pa-journey-list {
+  opacity: 0.55;
+  transition: opacity 150ms ease-out;
+}
+.pa-journey .mc-funnel-name .mc-sub {
+  display: block;
+}
+.pa-journey-note {
+  margin: 12px 0 0;
+  max-width: 72ch;
+}
