@@ -123,9 +123,9 @@ describe("a creator's performance and the real backend answers", () => {
     expect(sum(report.channels)).toEqual(report.totals)
   })
 
-  it('reads a paused program: clicks are still shown, nothing was earned', () => {
+  it('reads a paused program: what was earned before the pause is still shown', () => {
     const report = readProgramPerformance(backend.partner_program_performance_paused_program)
     expect(report.program?.slug).toBe('quiet-club')
-    expect(report.totals).toEqual({ clicks: 2, sales: 0, earnings_minor: 0 })
+    expect(report.totals).toEqual({ clicks: 2, sales: 1, events: 0, earnings_minor: 800 })
   })
 })

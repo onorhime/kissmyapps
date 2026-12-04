@@ -70,16 +70,28 @@ describe('merchant sales and the real backend answers', () => {
     expect(JSON.stringify(whole)).not.toContain('@')
   })
 
-  it('reads the list of one creator, a sale an empty balance could not cover, and the empty answers', () => {
+  it('reads the list of one creator, a sale the balance cannot cover yet, and the empty answers', () => {
     const one = readSales(backend.workspace_program_sales_one_creator)
     expect(new Set(one.sales.map((sale) => sale.creator_name))).toEqual(new Set(['Ben Creator']))
     // The summary is the program's, whoever is filtered.
     expect(one.summary?.sales).toBe(5)
 
-    const uncovered = readSales(backend.workspace_program_sales_balance_empty)
-    expect(uncovered.program?.status).toBe('paused')
-    expect(uncovered.sales[0]).toMatchObject({ status: 'not_earned', reason: 'balance_empty' })
-    expect(saleStatus(uncovered.sales[0]).detail).toBe('Your balance could not cover it')
+    // The creator earned it; it is owed until money lands, and the program stays live.
+    const uncovered = readSales(backend.workspace_program_sales_funding_needed)
+    expect(uncovered.program?.status).toBe('live')
+    expect(uncovered.sales[0]).toMatchObject({
+      status: 'funding_needed',
+      reason: null,
+      commission_minor: 800,
+      fee_minor: 80,
+    })
+    expect(saleStatus(uncovered.sales[0])).toEqual({
+      label: 'Funding needed',
+      tone: 'warning',
+      detail: 'Paid from your next top-up',
+    })
+    expect(hasCommission(uncovered.sales[0])).toBe(true)
+    expect(uncovered.summary).toMatchObject({ sales: 1, commission_minor: 800, fee_minor: 80 })
 
     const none = readSales(backend.workspace_program_sales_no_sales)
     expect(none.sales).toEqual([])

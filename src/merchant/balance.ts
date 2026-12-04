@@ -68,6 +68,18 @@ export interface TopupLimit {
   resumes_at: string | null
 }
 
+/**
+ * Commissions the creators earned that the balance could not cover yet. They are paid first,
+ * oldest first, from the next money that lands; the saved card is charged for them at once.
+ */
+export interface OwedCommissions {
+  count: number
+  /** What they need: the commissions and the KissMyApps fee on each. */
+  amount_minor: number
+  /** When the oldest started waiting. */
+  since: string | null
+}
+
 export interface BalanceAccount {
   currency: string
   available_minor: number
@@ -82,6 +94,8 @@ export interface BalanceAccount {
   topup_amount_minor: number
   topup_problem: TopupProblem | null
   topup_limit: TopupLimit | null
+  /** Null when nothing is owed, and from a database of before owed commissions. */
+  owed: OwedCommissions | null
 }
 
 export interface BalanceProgram {
@@ -184,6 +198,17 @@ function topupLimitFrom(value: unknown): TopupLimit | null {
   return { per_day: perDay, resumes_at: moment(row.resumes_at) }
 }
 
+function owedFrom(value: unknown): OwedCommissions | null {
+  const row = record(value)
+  if (!row) return null
+  const count = minor(row.count)
+  const amount = minor(row.amount_minor)
+  // Money owed that cannot be read is never shown as nothing owed: the page says it cannot load.
+  if (count === null || amount === null) throw unreadable()
+  if (count < 1) return null
+  return { count, amount_minor: amount, since: moment(row.since) }
+}
+
 function topupProblemFrom(value: unknown): TopupProblem | null {
   const row = record(value)
   if (!row) return null
@@ -232,6 +257,7 @@ function accountFrom(value: unknown, programCurrency: string | undefined): Balan
     topup_amount_minor: topup,
     topup_problem: topupProblemFrom(row.topup_problem),
     topup_limit: topupLimitFrom(row.topup_limit),
+    owed: owedFrom(row.owed),
   }
 }
 
@@ -469,6 +495,13 @@ export function formatDayAndTime(time: string): string {
  * The limit matters only while it is holding a top-up back: the balance is under the
  * minimum and automatic top-up would otherwise have charged the card.
  */
+/** How the merchant pays what is owed: the saved card is being charged, or they add funds. */
+export function owedWay(account: BalanceAccount): 'card' | 'add_funds' {
+  return account.auto_topup && account.card && !account.topup_problem && !account.topup_limit
+    ? 'card'
+    : 'add_funds'
+}
+
 export function heldBackByLimit(account: BalanceAccount | null): TopupLimit | null {
   if (!account?.topup_limit || !account.auto_topup) return null
   return account.available_minor < account.min_balance_minor ? account.topup_limit : null

@@ -309,32 +309,44 @@ select pg_temp.check(
   'KissMyApps sees what merchants hold and what is owed to creators, and they add up');
 
 -- A sale the balance cannot cover ----------------------------------------------------------------
--- 30% of 300.00 is 90.00, plus a 9.00 fee: more than the 83.83 left.
+-- 30% of 300.00 is 90.00, plus a 9.00 fee: more than the 83.83 left. The creator still earns it:
+-- the commission waits, owed, until the merchant's money covers it, and the program stays live.
 select pg_temp.pay('large', 30000);
 select pg_temp.check(
-  (select c.status = 'not_earned' and c.reason = 'balance_empty' from pg_temp.commission('large') c)
-  and (select p.status = 'paused' and p.pause_reason = 'balance_empty' from pg_temp.program() p)
-  and (select b->'account' @> '{"available_minor":8383}' and b->'program' @> '{"status":"paused","pause_reason":"balance_empty"}'
-    from pg_temp.balance() b),
-  'a sale the balance cannot cover earns nothing, takes nothing, and pauses the program');
-select pg_temp.check(
-  (select c->'click_id' = 'null'::jsonb and c->>'destination_url' = 'https://fluent-app.io/start' from pg_temp.click() c)
-  and (select not (m->'memberships'->0->'link'->>'working')::boolean
-    from pg_temp.call('creator', 'select public.partner_marketplace()') m),
-  'while the program is paused for its balance the link opens the page without crediting, and the creator is told');
-
--- The next deposit brings the program back ---------------------------------------------------------
-select pg_temp.check(
-  (select d @> '{"status":"succeeded","amount_minor":20000}' from pg_temp.deposit('again', 20000) d)
+  (select c.status = 'owed' and c.amount_minor = 9000 and c.fee_minor = 900 and c.owed_since is not null
+    from pg_temp.commission('large') c)
   and (select p.status = 'live' and p.pause_reason is null from pg_temp.program() p)
-  and (select b->'account' @> '{"available_minor":28383,"deposited_minor":30000}' from pg_temp.balance() b)
-  and (select c->>'click_id' is not null from pg_temp.click() c),
-  'adding funds makes the program live again by itself, and the same link credits again');
+  and (select b->'account' @> '{"available_minor":8383,"owed":{"count":1,"amount_minor":9900}}'
+      and b->'program' @> '{"status":"live"}'
+    from pg_temp.balance() b),
+  'a sale the balance cannot cover is still earned: 99.00 is owed, nothing is taken, and the program stays live');
+select pg_temp.check(
+  (select c->>'click_id' is not null from pg_temp.click() c)
+  and (select (m->'memberships'->0->'link'->>'working')::boolean
+    from pg_temp.call('creator', 'select public.partner_marketplace()') m)
+  and (select e->'programs'->0 @> '{"pending_minor":9000,"approved_minor":1470,"sales":2}'
+      and exists (select 1 from jsonb_array_elements(e->'recent') r where r @> '{"status":"held","amount_minor":9000}')
+      and not e::text like '%owed%'
+    from pg_temp.earnings() e),
+  'the link keeps crediting, and the creator sees the 90.00 as pending, on hold like any other');
+
+-- The next deposit pays what is owed first ---------------------------------------------------------
+select pg_temp.check(
+  (select d @> '{"status":"succeeded","amount_minor":20000,"commissions_funded":1}' from pg_temp.deposit('again', 20000) d)
+  and (select c.status = 'held' from pg_temp.commission('large') c)
+  and (select b->'account' @> '{"available_minor":18483,"reserved_minor":9900,"deposited_minor":30000,"owed":null}'
+    from pg_temp.balance() b),
+  'adding funds sets the owed commission and its fee aside before anything else');
+select pg_temp.refund('large', 30000);
+select pg_temp.check(
+  (select c.status = 'reversed' from pg_temp.commission('large') c)
+  and (select b->'account' @> '{"available_minor":28383,"reserved_minor":0}' from pg_temp.balance() b),
+  'when that sale is refunded in full, the commission and its fee go back to the merchant');
 select pg_temp.pay('after', 4900);
 select pg_temp.check(
   (select c.status = 'held' and c.amount_minor = 1470 from pg_temp.commission('after') c)
   and (select b->'account' @> '{"available_minor":26766,"reserved_minor":1617}' from pg_temp.balance() b),
-  'the next sale earns commission again');
+  'the next sale earns commission as usual');
 
 -- Every cent is accounted for ----------------------------------------------------------------------
 select pg_temp.check(
@@ -581,7 +593,7 @@ select pg_temp.check(
           "currency":"USD","commission_minor":600,"fee_minor":60,"refunded_minor":0}')
       and s->'summary' = '{"days":30,"sales":3,"sales_amount_minor":11800,"commission_minor":3540,"fee_minor":354}'::jsonb
       and jsonb_array_length(s->'sales') = 5
-      and (select array_agg(distinct x->>'status' order by x->>'status') = array['approved', 'not_earned', 'pending', 'returned']
+      and (select array_agg(distinct x->>'status' order by x->>'status') = array['approved', 'pending', 'returned']
         from jsonb_array_elements(s->'sales') x)
       and s::text !~* 'pi_|ch_tiktok|cus_|creators\.example|@'
     from pg_temp.sales_page() s),

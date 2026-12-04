@@ -196,6 +196,8 @@ begin
   insert into public.program_topups(account_id, kind, amount_minor, currency, status, settled_at)
   values ((pg_temp.account(workspace)).id, 'deposit', amount, 'USD', 'succeeded', now()) returning id into v_topup;
   perform kma_internal.program_balance_post((pg_temp.account(workspace)).id, 'deposit', amount, v_topup);
+  -- What settle_program_topup does next: owed commissions are paid first.
+  perform kma_internal.program_commission_fund((pg_temp.account(workspace)).id);
 end $$;
 create function pg_temp.money(enabled boolean) returns void language sql as $$
   update public.platform_settings set program_money_enabled = enabled where singleton
@@ -286,16 +288,16 @@ create function pg_temp.books() returns boolean language sql as $$
       from public.program_balance_accounts a)
     and not exists (select 1 from public.program_balance_entries e
       where e.kind in ('commission_reserved', 'fee_reserved') and e.available_after_minor < 0)
-    and (select coalesce(bool_and(-(c.amount_minor + c.fee_minor + c.recovery_due_minor) = coalesce((select sum(e.amount_minor)
-          from public.program_balance_entries e where e.commission_id = c.id), 0)
+    and (select coalesce(bool_and((case when c.status = 'owed' then 0 else -(c.amount_minor + c.fee_minor + c.recovery_due_minor) end)
+          = coalesce((select sum(e.amount_minor) from public.program_balance_entries e where e.commission_id = c.id), 0)
         and (case when c.status = 'approved' then c.amount_minor else 0 end) = coalesce((select sum(e.amount_minor)
           from public.program_creator_entries e where e.commission_id = c.id), 0)
-        and (c.status in ('held', 'approved') or c.amount_minor + c.fee_minor = 0)), true)
+        and (c.status in ('owed', 'held', 'approved') or c.amount_minor + c.fee_minor = 0)), true)
       from public.program_commissions c)
     and (select coalesce(bool_and(a.available_minor = coalesce((select sum(e.amount_minor)
           from public.program_balance_entries e where e.account_id = a.id and e.topup_id is not null), 0)
         - coalesce((select sum(c.amount_minor + c.fee_minor + c.recovery_due_minor) from public.program_commissions c
-          where c.program_id = a.program_id), 0)), true)
+          where c.program_id = a.program_id and c.status <> 'owed'), 0)), true)
       from public.program_balance_accounts a)
     and not exists (select 1 from public.program_creator_entries e group by e.affiliate_id, e.program_id
       having greatest(-sum(e.amount_minor), 0) <> (select coalesce(sum(c.recovery_due_minor), 0) from public.program_commissions c
@@ -613,28 +615,26 @@ select pg_temp.check(pg_temp.try('fresh_owner', pg_temp.status_sql('fresh', 'pau
   'pausing never needs a balance, and resuming with money in the balance works');
 select set_config('request.jwt.claims', '', true);
 
--- No balance at all: the sale earns nothing and the program pauses -------------------------------
+-- No balance at all: the commission is owed and the program stays live ------------------------
 select pg_temp.sale('r_empty', 'rival', 'ada', 4900, pg_temp.ago('5 days'));
-select pg_temp.check(pg_temp.c('r_empty') = 'not_earned:balance_empty' and pg_temp.state('rival') = 'paused:balance_empty'
-  and (select c.member_id = (pg_temp.member('ada', 'rival')).id and c.terms_version = 1 and c.earned_minor = 0
-      and c.hold_until is null and c.currency = 'USD' from pg_temp.com('r_empty') c)
+select pg_temp.check(pg_temp.c('r_empty') = 'owed 500+50' and pg_temp.state('rival') = 'live'
+  and (select c.member_id = (pg_temp.member('ada', 'rival')).id and c.terms_version = 1 and c.earned_minor = 500
+      and c.hold_until = pg_temp.ago('5 days') + interval '30 days' and c.owed_since is not null and c.currency = 'USD'
+    from pg_temp.com('r_empty') c)
   and pg_temp.n('public.program_balance_entries') = 3,
-  'a sale of a live program that has no balance earns nothing, moves no money and pauses the program');
-select pg_temp.check((select count(*) = 1 and bool_and(a.actor_type = 'system' and a.actor_user_id is null
-      and a.before_data->>'status' = 'live' and a.after_data->>'status' = 'paused'
-      and a.after_data->>'pause_reason' = 'balance_empty' and a.after_data ? 'revision')
-    from public.audit_logs a where a.action = 'affiliate_program_balance_paused'
-      and a.target_table = 'affiliate_programs' and a.target_id = (pg_temp.program('rival')).id),
-  'the pause is in the audit log like the other pauses');
-select pg_temp.check(pg_temp.try('rival_owner', pg_temp.status_sql('rival', 'live')) = '22023 balance_required'
-  and pg_temp.state('rival') = 'paused:balance_empty', 'the merchant cannot resume a program whose balance is empty');
+  'a sale of a live program that has no balance is owed: worked out as usual, no money moves and the program stays live');
+select pg_temp.check(not exists (select 1 from public.audit_logs a where a.action = 'affiliate_program_balance_paused'
+    and a.target_id = (pg_temp.program('rival')).id),
+  'a short balance no longer pauses the program');
 select from pg_temp.open_account('rival');
 select from pg_temp.fund('rival', 100000);
-select pg_temp.check(pg_temp.try('rival_owner', pg_temp.status_sql('rival', 'live')) = 'ok' and pg_temp.state('rival') = 'live',
-  'once money is in the balance the program can be resumed');
+select pg_temp.check(pg_temp.c('r_empty') = 'held 500+50' and pg_temp.available('rival') = 100000 - 550
+  and (pg_temp.com('r_empty')).hold_until = pg_temp.ago('5 days') + interval '30 days'
+  and pg_temp.moved('r_empty', 'commission_reserved') = '1x-500' and pg_temp.moved('r_empty', 'fee_reserved') = '1x-50',
+  'the first deposit pays the owed commission, with its hold still counted from the payment');
 select kma_internal.program_commission_sync(pg_temp.q('r_empty'));
-select pg_temp.check(pg_temp.c('r_empty') = 'not_earned:balance_empty' and pg_temp.available('rival') = 100000,
-  'the sale that found the balance empty stays unearned after money arrives');
+select pg_temp.check(pg_temp.c('r_empty') = 'held 500+50' and pg_temp.available('rival') = 100000 - 550,
+  'judging it again changes nothing');
 select set_config('request.jwt.claims', '', true);
 
 -- Percent, tax and the reasons a sale earns nothing ----------------------------------------------
@@ -696,38 +696,42 @@ select pg_temp.check(pg_temp.c('r1') = 'held 500+50'
   and pg_temp.c('r_small') = 'held 300+30',
   'a fixed commission is its amount, and never more than the sale it is paid on');
 select pg_temp.check(pg_temp.c('r_sub1') = 'held 500+50' and pg_temp.c('r_sub2') = 'not_earned:outside_duration'
-  and pg_temp.available('rival') = 100000 - 550 - 330 - 550,
+  and pg_temp.available('rival') = 100000 - 550 - 550 - 330 - 550,
   'first payment only: a one-off sale and the first payment of a subscription earn, its renewal does not');
 
--- The balance cannot cover commission and fee ---------------------------------------------------
+-- The balance cannot cover commission and fee: the commission is owed -------------------------
 select pg_temp.sale('q_short', 'quiet', 'cy', 4900, pg_temp.ago('5 days'));
-select pg_temp.check(pg_temp.c('q_short') = 'not_earned:balance_empty' and pg_temp.state('quiet') = 'paused:balance_empty'
+select pg_temp.check(pg_temp.c('q_short') = 'owed 980+98' and pg_temp.state('quiet') = 'live'
   and pg_temp.available('quiet') = 1000 and pg_temp.moved('q_short', 'commission_reserved') = '0x0'
   and pg_temp.n(format('public.program_balance_entries where account_id = %L', (pg_temp.account('quiet')).id)) = 1
-  and (select count(*) = 1 from public.audit_logs a where a.action = 'affiliate_program_balance_paused'
+  and (pg_temp.com('q_short')).hold_until = pg_temp.ago('5 days') + interval '14 days'
+  and not exists (select 1 from public.audit_logs a where a.action = 'affiliate_program_balance_paused'
     and a.target_id = (pg_temp.program('quiet')).id),
-  'a balance of $10.00 covers the $9.80 commission but not the fee with it: nothing is set aside, the sale earns nothing '
-    || 'and the program pauses');
+  'a balance of $10.00 covers the $9.80 commission but not the fee with it: nothing is set aside, the commission is owed '
+    || 'and the program stays live');
+select pg_temp.sale('q_next', 'quiet', 'cy', 100, pg_temp.ago('4 days'));
+select pg_temp.check(pg_temp.c('q_next') = 'owed 20+2' and pg_temp.available('quiet') = 1000,
+  'a later commission the balance could cover waits behind the older owed one');
 select from pg_temp.fund('quiet', 78);
-select from pg_temp.call('quiet_owner', pg_temp.status_sql('quiet', 'live'));
-select pg_temp.sale('q_exact', 'quiet', 'cy', 4900, pg_temp.ago('5 days'));
-select pg_temp.check(pg_temp.c('q_exact') = 'held 980+98' and pg_temp.available('quiet') = 0 and pg_temp.state('quiet') = 'live'
-  and (pg_temp.com('q_exact')).hold_until = pg_temp.ago('5 days') + interval '14 days',
-  'a balance that covers commission and fee exactly is used to the last cent, and the program stays live');
-select pg_temp.sale('q_next', 'quiet', 'cy', 100, pg_temp.ago('5 days'));
-select pg_temp.check(pg_temp.c('q_next') = 'not_earned:balance_empty' and pg_temp.state('quiet') = 'paused:balance_empty'
-  and pg_temp.available('quiet') = 0, 'the next sale finds the balance empty, earns nothing and pauses the program');
-select pg_temp.sale('q_paused', 'quiet', 'cy', 4900, pg_temp.ago('5 days'));
-select pg_temp.check(pg_temp.c('q_paused') = 'not_earned:program_paused',
-  'a sale made while the program is paused earns nothing');
-select pg_temp.check(pg_temp.try('quiet_owner', pg_temp.status_sql('quiet', 'live')) = '22023 balance_required',
-  'a program paused for its balance cannot be resumed while the balance is empty');
+select pg_temp.check(pg_temp.c('q_short') = 'held 980+98' and pg_temp.c('q_next') = 'owed 20+2' and pg_temp.available('quiet') = 0
+  and (pg_temp.com('q_short')).hold_until = pg_temp.ago('5 days') + interval '14 days',
+  'money that arrives pays owed commissions oldest first, as far as it goes, with each hold still counted from its payment');
+select pg_temp.sale('q_refund', 'quiet', 'cy', 4900, pg_temp.ago('3 days'));
+select pg_temp.refund('q_refund', 2450);
+select pg_temp.check(pg_temp.c('q_refund') = 'owed 490+49' and pg_temp.moved('q_refund', 'commission_returned') = '0x0',
+  'a refund lowers what is owed, and moves no money');
+select pg_temp.refund('q_refund', 4900);
+select pg_temp.check(pg_temp.c('q_refund') = 'reversed 0+0' and (pg_temp.com('q_refund')).reversed_at is not null,
+  'a full refund ends it');
+select pg_temp.rematch('q_next', 'ben');
+select pg_temp.check(pg_temp.c('q_next') = 'not_earned:not_a_member' and pg_temp.available('quiet') = 0,
+  'an owed sale that moves to somebody who is not a member is judged again and earns nothing');
+select pg_temp.sale('q_late', 'quiet', 'cy', 100, pg_temp.ago('20 days'));
 select from pg_temp.fund('quiet', 100000);
-select from pg_temp.call('quiet_owner', pg_temp.status_sql('quiet', 'live'));
-select kma_internal.program_commission_sync(pg_temp.q('q_paused')), kma_internal.program_commission_sync(pg_temp.q('q_next'));
-select pg_temp.check(pg_temp.c('q_paused') = 'not_earned:program_paused' and pg_temp.c('q_next') = 'not_earned:balance_empty'
-  and pg_temp.available('quiet') = 100000, 'sales made while the program was paused or out of money stay unearned');
-select set_config('request.jwt.claims', '', true);
+select pg_temp.check(pg_temp.c('q_late') = 'held 20+2' and pg_temp.available('quiet') = 100000 - 22
+  and (pg_temp.com('q_late')).hold_until < now(),
+  'the next deposit pays the rest; a commission whose hold has already passed is ready to approve');
+select pg_temp.check(pg_temp.books(), 'the books balance with owed commissions');
 
 -- The balance is in another currency than the sale ---------------------------------------------
 update public.program_balance_accounts set currency = 'EUR' where id = (pg_temp.account('quiet')).id;
@@ -1140,11 +1144,11 @@ select pg_temp.check((select p->>'program_id' = (pg_temp.program('acme')).id::te
     where p->>'name' = 'SpeakSix'),
   'pending is what is held, approved is what the creator still has coming, paid is what payouts took, sales counts held '
     || 'and approved commissions and the next release is the earliest hold');
-select pg_temp.check((select (p->>'pending_minor')::bigint = 500 + 300 + 500 and (p->>'approved_minor')::bigint = 500
-      and (p->>'paid_minor')::bigint = 0 and (p->>'sales')::bigint = 4
+select pg_temp.check((select (p->>'pending_minor')::bigint = 500 + 500 + 300 + 500 and (p->>'approved_minor')::bigint = 500
+      and (p->>'paid_minor')::bigint = 0 and (p->>'sales')::bigint = 5
     from pg_temp.call('ada', 'select public.partner_program_earnings()') e, jsonb_array_elements(e->'programs') p
     where p->>'name' = 'Rival Reader'),
-  'Rival Reader: three commissions pending, one approved');
+  'Rival Reader: four commissions pending (one of them paid late from the first deposit), one approved');
 select pg_temp.check((select jsonb_array_length(e->'recent') = (select least(count(*), 50) from public.program_commissions c
         where c.affiliate_id = pg_temp.q('creator_ada') and c.status in ('held', 'approved', 'reversed'))
       and (select bool_and(r->>'status' in ('held', 'approved', 'reversed')) from jsonb_array_elements(e->'recent') r)
@@ -1210,9 +1214,12 @@ select pg_temp.check(pg_temp.books()
   'at the end every balance equals the sum of its entries and never went below zero through a commission, every commission '
     || 'agrees with both ledgers, there is one commission per sale and one approval per commission, and a creator''s sum is '
     || 'below zero only by the refunds still owed back');
-select pg_temp.check((select count(*) = 8 from (select distinct c.reason from public.program_commissions c where c.status = 'not_earned') r)
-  and (select count(*) = 4 from (select distinct c.status from public.program_commissions c) s),
-  'this suite produced every reason a sale earns nothing and every status a commission has');
+select pg_temp.check((select count(*) = 7 from (select distinct c.reason from public.program_commissions c where c.status = 'not_earned') r)
+  and not exists (select 1 from public.program_commissions c where c.reason = 'balance_empty')
+  and (select count(*) = 4 from (select distinct c.status from public.program_commissions c) s)
+  and not exists (select 1 from public.program_commissions c where c.status = 'owed'),
+  'this suite produced every reason a sale earns nothing (a short balance is no longer one: it makes the commission owed) '
+    || 'and every final status a commission has, and every owed commission was paid');
 
 select 'ok ' || count(*) || ' program commission assertions' from commission_assertions;
 rollback;

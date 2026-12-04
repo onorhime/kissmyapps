@@ -25,6 +25,7 @@ import {
   hasStarted,
   heldBackByLimit,
   meansReadOnly,
+  owedWay,
   pausedForBalance,
   readReturn,
   rememberLeaving,
@@ -38,6 +39,7 @@ import type {
   BalanceProblem,
   BalanceState,
   DepositBounds,
+  OwedCommissions,
   SettingsDraft,
   SettingsErrors,
   SettingsField,
@@ -314,7 +316,8 @@ function BalancePage({
   const paused = pausedForBalance(program)
   const failed = account?.topup_problem ?? null
   const limit = heldBackByLimit(account ?? null)
-  const attention = paused || Boolean(failed) || Boolean(limit)
+  const owed = account?.owed ?? null
+  const attention = paused || Boolean(failed) || Boolean(limit) || Boolean(owed)
   const idle = busy === 'idle'
   const bounds = state ? depositBounds(state) : null
   const openDialog = () => {
@@ -385,6 +388,9 @@ function BalancePage({
               paused={paused}
               failed={failed}
               limit={limit}
+              owed={owed}
+              byCard={account ? owedWay(account) === 'card' : false}
+              currency={account?.currency ?? program.currency}
               canManage={canManage}
               busy={busy}
               onAddFunds={started ? openDialog : undefined}
@@ -529,13 +535,16 @@ function Problem({
 }
 
 /**
- * What needs the merchant now: a program paused for its balance, a top-up that failed, a
- * top-up held back by the day's limit, or several of these.
+ * What needs the merchant now: commissions waiting for funds, a program paused for its
+ * balance, a top-up that failed, a top-up held back by the day's limit, or several of these.
  */
 function Attention({
   paused,
   failed,
   limit,
+  owed,
+  byCard,
+  currency,
   canManage,
   busy,
   onAddFunds,
@@ -544,6 +553,10 @@ function Attention({
   paused: boolean
   failed: TopupProblem | null
   limit: TopupLimit | null
+  owed: OwedCommissions | null
+  /** Whether the saved card is being charged for what is owed. */
+  byCard: boolean
+  currency: string
   canManage: boolean
   busy: Busy
   onAddFunds?: () => void
@@ -553,16 +566,25 @@ function Attention({
   return (
     <div className="mc-bal-alert" role="status">
       <div className="mc-bal-alert-text">
-        {paused && (
-          <p>
-            <strong>Your program is paused.</strong> The balance could not cover a commission, so
-            new sales earn creators nothing. Add funds and it goes live again.
+        {owed && (
+          <p className="mc-num">
+            <strong>
+              {owed.count === 1
+                ? '1 commission is waiting for funds'
+                : `${formatCount(owed.count)} commissions are waiting for funds`}
+            </strong>
+            : {formatAmount(owed.amount_minor, currency)} with fees
+            {owed.since ? `, since ${formatShortDay(owed.since)}` : ''}.{' '}
+            {byCard
+              ? 'We are charging your saved card for this now.'
+              : 'Add funds and what is owed is paid first, oldest first.'}{' '}
+            <a href={href({ name: 'sales' })}>See them on Sales</a>.
           </p>
         )}
         {paused && (
           <p>
-            Adding funds covers future sales. Earlier unfunded commissions stay excluded. Open{' '}
-            <a href="#sales">Sales and reconciliation exceptions</a> to review them.
+            <strong>Your program is paused.</strong> Your balance ran out, so new sales earn
+            creators nothing. Add funds and it goes live again.
           </p>
         )}
         {failed && (

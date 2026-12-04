@@ -961,19 +961,20 @@ select pg_temp.set_status('owner', 'acme', 'live');
 -- Cy leaves SpeakSix; a payment through an old click of theirs earns nothing.
 select pg_temp.leave('cy', 'acme');
 select pg_temp.sale('c1', 'acme', pg_temp.q('click_cy_main'), 1500, clock_timestamp());
--- Quiet Club has no balance: Dee's sale earns nothing and the program pauses.
+-- Quiet Club has no balance yet: Dee's sale is earned and owed until money arrives, and the
+-- program stays live.
 select pg_temp.sale('d1', 'quiet', pg_temp.q('click_dee_tiktok'), 4000, now());
 select pg_temp.check(pg_temp.commission('s1') = 'held 1470 147 -' and pg_temp.commission('s2') = 'held 3000 300 -'
   and pg_temp.commission('s3') = 'held 600 60 -' and pg_temp.commission('s4') = 'approved 1470 147 -'
   and pg_temp.commission('s5') = 'reversed 0 0 -' and pg_temp.commission('s6') = 'held 1200 120 -'
   and pg_temp.commission('s7') = 'approved 1800 180 -' and pg_temp.commission('s8') = 'not_earned 0 0 program_paused'
   and pg_temp.commission('b1') = 'held 600 60 -' and pg_temp.commission('c1') = 'not_earned 0 0 not_a_member'
-  and pg_temp.commission('n1') = 'not_earned 0 0 no_creator' and pg_temp.commission('d1') = 'not_earned 0 0 balance_empty'
+  and pg_temp.commission('n1') = 'not_earned 0 0 no_creator' and pg_temp.commission('d1') = 'owed 800 80 -'
   and pg_temp.commission('e1') = 'not_earned 0 0 currency_mismatch'
   and pg_temp.commission('r1') = 'approved 1000 100 -' and pg_temp.commission('r2') = 'held 500 50 -'
   and pg_temp.commission('s0') = 'none'
-  and (pg_temp.program('acme')).status = 'live' and (pg_temp.program('quiet')).pause_reason = 'balance_empty',
-  'the fixture sales: held, approved, returned, partly refunded, not earned for four reasons, sent by nobody, and not judged');
+  and (pg_temp.program('acme')).status = 'live' and (pg_temp.program('quiet')).status = 'live',
+  'the fixture sales: held, approved, returned, partly refunded, owed, not earned for three reasons, sent by nobody, and not judged');
 -- A payout of Ada's Rival Reader money was paid; one of her SpeakSix money is under way.
 insert into public.program_payouts(id, affiliate_id, platform_account_id, currency, amount_minor, status, connect_account_id,
     transfer_id, approved_by, paid_at, closed_at) values
@@ -1316,14 +1317,15 @@ select pg_temp.check(pg_temp.sales('analyst', 'acme', '{"limit":5}') = pg_temp.k
 select pg_temp.check((select bool_and(answer::text !~* 'p5buyer|pi_|cus_|cs_p5|ch_p5|example\.test|Ada N\. Okafor|@')
     from answers where name in ('page1', 'page2', 'page3', 'sales_all', 'sales_ben', 'creators')),
   'no buyer, no payment id and no email is on the Creators or the Sales page');
--- A program whose balance could not cover a commission.
-select pg_temp.capture('workspace_program_sales.balance_empty', pg_temp.keep('sales_quiet', pg_temp.sales('quiet_owner', 'quiet')));
-select pg_temp.check((select a->'program' @> '{"slug":"quiet-club","status":"paused"}'
-      and a->'summary' = '{"days":30,"sales":0,"sales_amount_minor":0,"commission_minor":0,"fee_minor":0}'
-      and a->'sales'->0 @> '{"status":"not_earned","reason":"balance_empty","creator_name":"Dee Vale","link_name":"TikTok","amount_minor":4000}'
+-- A program whose balance cannot cover a commission yet.
+select pg_temp.capture('workspace_program_sales.funding_needed', pg_temp.keep('sales_quiet', pg_temp.sales('quiet_owner', 'quiet')));
+select pg_temp.check((select a->'program' @> '{"slug":"quiet-club","status":"live"}'
+      and a->'summary' = '{"days":30,"sales":1,"sales_amount_minor":4000,"commission_minor":800,"fee_minor":80}'
+      and a->'sales'->0 @> '{"status":"funding_needed","reason":null,"creator_name":"Dee Vale","link_name":"TikTok",
+        "amount_minor":4000,"commission_minor":800,"fee_minor":80}'
       and jsonb_array_length(a->'sales') = 1 and a->'next_before' = 'null'
     from (select pg_temp.kept('sales_quiet') as a) x),
-  'a sale the balance could not cover is listed as not earned, balance empty');
+  'a sale the balance cannot cover yet is listed as funding needed, with what it earned');
 select pg_temp.capture('workspace_program_sales.no_sales', pg_temp.keep('sales_rival_ben',
   pg_temp.sales('rival_owner', 'rival', jsonb_build_object('member_id', (pg_temp.member('ben', 'rival')).id))));
 select pg_temp.check(pg_temp.kept('sales_rival_ben') - 'program' = '{"currency":"USD","sales":[],"next_before":null,
@@ -1343,17 +1345,29 @@ select pg_temp.check((select pg_temp.listed(a, 'rival-reader') @> '{"working":fa
       and pg_temp.numbers(pg_temp.listed(a, 'rival-reader')->'links') = 'Main link 1/2/1500, TikTok 1/0/0'
     from (select pg_temp.kept('links_paused') as a) x),
   'a program the merchant paused is shown as paused, with its links and their results; the other program is not touched');
+-- Quiet Club's first deposit pays what it owes; then the card payment is refunded, which leaves
+-- the balance short, and the program pauses.
+select pg_temp.open_account('quiet', 'quiet_owner');
+with t as (
+  insert into public.program_topups(account_id, kind, amount_minor, currency, status, payment_intent_id, settled_at)
+  values ((pg_temp.account('quiet')).id, 'deposit', 20000, 'USD', 'succeeded', 'pi_quiet_first', now()) returning id)
+select kma_internal.program_balance_post((pg_temp.account('quiet')).id, 'deposit', 20000, t.id) from t;
+select pg_temp.check(kma_internal.program_commission_fund((pg_temp.account('quiet')).id) = 1
+  and pg_temp.commission('d1') = 'held 800 80 -' and (pg_temp.account('quiet')).available_minor = 19120,
+  'the first deposit sets the owed commission aside');
+select pg_temp.check(pg_temp.svc('reverse_program_topup', '{"payment_intent_id":"pi_quiet_first","reason":"refunded","refunded_minor":20000}')
+    @> '{"found":true,"changed":true,"available_minor":-880,"program_paused":true}'
+  and (select p.status = 'paused' and p.pause_reason = 'balance_empty' from pg_temp.program('quiet') p),
+  'a deposit taken back leaves the balance short, and the program pauses');
 select pg_temp.capture('partner_program_links.balance_empty', pg_temp.keep('links_balance', pg_temp.links('dee')));
 select pg_temp.check((select jsonb_array_length(a->'programs') = 1
       and a->'programs'->0 @> '{"slug":"quiet-club","working":false,"paused_reason":"balance_empty","custom_links":0}'
-      -- The sale earned nothing, so it is not a sale in these numbers.
-      and pg_temp.numbers(a->'programs'->0->'links') = 'TikTok 2/0/0'
+      and pg_temp.numbers(a->'programs'->0->'links') = 'TikTok 2/1/800'
     from (select pg_temp.kept('links_balance') as a) x)
   and pg_temp.open('dee', 'quiet', 'TikTok')->>'click_id' is null,
   'a program paused for an empty balance says so, and its links credit nothing meanwhile');
 select pg_temp.capture('partner_program_performance.paused_program', pg_temp.performance('dee', 'quiet-club', 30));
 -- Money arrives: the program goes live by itself and its links credit again.
-select pg_temp.open_account('quiet', 'quiet_owner');
 select pg_temp.fund('quiet', 20000);
 select pg_temp.check(kma_internal.program_balance_resume((pg_temp.account('quiet')).id)
   and (pg_temp.program('quiet')).status = 'live'
