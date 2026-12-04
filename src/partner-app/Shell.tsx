@@ -2,6 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { useContext, useState } from 'react'
 import type { MouseEvent, ReactNode } from 'react'
 import {
+  BookOpen,
   ChartNoAxesCombined,
   CircleUserRound,
   Link2,
@@ -20,7 +21,7 @@ import type { PartnerPage } from './routes'
 
 /**
  * The partner dashboard's frame: the same sidebar, phone bar and menu sheet as the merchant
- * console, so both sides of KissMyApps read as one product. Five destinations, no product to
+ * console, so both sides of KissMyApps read as one product. Six destinations, no product to
  * choose: everything is about the creator's programs.
  */
 
@@ -33,6 +34,7 @@ export interface PartnerIdentity {
 const destinations: { page: PartnerPage; icon: LucideIcon }[] = [
   { page: 'performance', icon: ChartNoAxesCombined },
   { page: 'links', icon: Link2 },
+  { page: 'content', icon: BookOpen },
   { page: 'earnings', icon: WalletCards },
   { page: 'marketplace', icon: Store },
   { page: 'account', icon: CircleUserRound },

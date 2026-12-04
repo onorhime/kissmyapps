@@ -109,12 +109,16 @@ Deno.test("readable and legacy redirects share session hashes, attribution token
   }
 });
 
-/** Runs the handler against a database stand-in that answers every click RPC with `row`. */
+/**
+ * Runs the handler against a database stand-in that answers every click RPC with `row`, or
+ * with what `answer` returns for that RPC when it returns a response.
+ */
 async function withClickAnswer(
   row: Record<string, unknown>,
   run: (
     calls: { url: string; body: Record<string, unknown> }[],
   ) => Promise<void>,
+  answer?: (rpcName: string) => Response | null,
 ): Promise<void> {
   const names = [
     "SUPABASE_URL",
@@ -133,6 +137,8 @@ async function withClickAnswer(
     );
     globalThis.fetch = (input, init) => {
       calls.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+      const own = answer?.(String(input).split("/rpc/")[1] ?? "");
+      if (own) return Promise.resolve(own);
       return Promise.resolve(
         new Response(JSON.stringify([row]), {
           headers: { "Content-Type": "application/json" },
@@ -324,66 +330,37 @@ Deno.test("a readable link with ?content asks for that page; a malformed key or 
 
 Deno.test("a page link against a database without pages opens the landing page as before", async () => {
   const { handleTrackingRedirect } = await import("./index.ts");
-  const names = [
-    "SUPABASE_URL",
-    "SUPABASE_SERVICE_ROLE_KEY",
-    "TRACKING_HASH_SECRET",
-  ];
-  const previous = names.map((name) => Deno.env.get(name));
-  const oldFetch = globalThis.fetch;
-  const called: string[] = [];
-  try {
-    Deno.env.set("SUPABASE_URL", "https://pages-test.supabase.invalid");
-    Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "synthetic-service-role-key");
-    Deno.env.set(
-      "TRACKING_HASH_SECRET",
-      "synthetic-tracking-hash-secret-for-tests-only",
-    );
-    globalThis.fetch = (input) => {
-      const name = String(input).split("/rpc/")[1];
-      called.push(name);
-      if (name === "register_program_page_click") {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              code: "PGRST202",
-              message: "Could not find the function",
-            }),
-            { status: 404, headers: { "Content-Type": "application/json" } },
-          ),
-        );
-      }
-      return Promise.resolve(
-        new Response(
-          JSON.stringify([{
-            click_id: "f".repeat(48),
-            destination_url: "https://lingo-app.io/start",
-            is_bot: false,
-          }]),
-          { headers: { "Content-Type": "application/json" } },
+  await withClickAnswer(
+    {
+      click_id: "f".repeat(48),
+      destination_url: "https://lingo-app.io/start",
+      is_bot: false,
+    },
+    async (calls) => {
+      const response = await handleTrackingRedirect(
+        new Request(
+          "https://go.kissmyapps.dev/lingo/ada-okafor?content=lesson-1",
         ),
       );
-    };
-    const response = await handleTrackingRedirect(
-      new Request(
-        "https://go.kissmyapps.dev/lingo/ada-okafor?content=lesson-1",
-      ),
-    );
-    assertEquals(response.status, 302);
-    assertEquals(
-      response.headers.get("location"),
-      `https://lingo-app.io/start?kma_click=${"f".repeat(48)}`,
-    );
-    assertEquals(called, [
-      "register_program_page_click",
-      "register_short_tracking_click",
-    ]);
-  } finally {
-    globalThis.fetch = oldFetch;
-    names.forEach((name, index) =>
-      previous[index] === undefined
-        ? Deno.env.delete(name)
-        : Deno.env.set(name, previous[index]!)
-    );
-  }
+      assertEquals(response.status, 302);
+      assertEquals(
+        response.headers.get("location"),
+        `https://lingo-app.io/start?kma_click=${"f".repeat(48)}`,
+      );
+      assertEquals(calls.map((call) => call.url.split("/rpc/")[1]), [
+        "register_program_page_click",
+        "register_short_tracking_click",
+      ]);
+    },
+    (rpcName) =>
+      rpcName === "register_program_page_click"
+        ? new Response(
+          JSON.stringify({
+            code: "PGRST202",
+            message: "Could not find the function",
+          }),
+          { status: 404, headers: { "Content-Type": "application/json" } },
+        )
+        : null,
+  );
 });

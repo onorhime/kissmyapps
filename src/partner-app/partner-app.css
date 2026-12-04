@@ -786,3 +786,68 @@ label.pa-chip:has(input:focus-visible) {
 .pa-enrollment p {
   margin: 0;
 }
+
+/* Content hub ------------------------------------------------------------------------------ */
+
+.pa-pages {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pa-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 16px 0;
+}
+.pa-page:first-child {
+  padding-top: 4px;
+}
+.pa-page:last-child {
+  padding-bottom: 0;
+}
+.pa-page + .pa-page {
+  border-top: 1px solid var(--mc-rule);
+}
+.pa-page-text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.pa-page-text h3 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.pa-page-text p {
+  font-size: 14px;
+  line-height: 20px;
+}
+.pa-page-text .pa-page-link {
+  color: var(--mc-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.pa-page-results {
+  font-size: 13px;
+}
+.pa-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@media (max-width: 640px) {
+  .pa-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pa-page-actions {
+    justify-content: flex-start;
+  }
+  .pa-page-actions .mc-btn {
+    flex: 1 1 auto;
+  }
+}
