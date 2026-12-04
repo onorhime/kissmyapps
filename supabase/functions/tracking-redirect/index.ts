@@ -7,12 +7,14 @@ import {
   securityHeaders,
 } from "../_shared/http.ts";
 import {
+  registerProgramPageClick,
   registerShortTrackingClick,
   registerTrackingClick,
 } from "../_shared/rpc.ts";
 import { serviceClient } from "../_shared/supabase.ts";
 import {
   clientIpFromHeaders,
+  contentKeyFromSearch,
   countryCodeFromHeaders,
   isAutomatedRequest,
   parseTrackingRoute,
@@ -43,7 +45,9 @@ export async function handleTrackingRedirect(
   const id = requestId(request);
   try {
     requireMethod(request, ["GET"]);
-    const route = parseTrackingRoute(new URL(request.url).pathname);
+    const url = new URL(request.url);
+    const route = parseTrackingRoute(url.pathname);
+    const contentKey = contentKeyFromSearch(url.searchParams);
     const hashSecret = requiredSecret("TRACKING_HASH_SECRET");
     const existingSessionId = sessionIdFromCookie(
       request.headers.get("cookie"),
@@ -67,7 +71,14 @@ export async function handleTrackingRedirect(
     };
     const client = serviceClient();
     const registration = "shortPath" in route
-      ? await registerShortTrackingClick(client, route.shortPath, context)
+      ? contentKey
+        ? await registerProgramPageClick(
+          client,
+          route.shortPath,
+          contentKey,
+          context,
+        )
+        : await registerShortTrackingClick(client, route.shortPath, context)
       : await registerTrackingClick(
         client,
         route.affiliateSlug,

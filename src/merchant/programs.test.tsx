@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Context, Project, Role } from './api'
@@ -46,6 +46,7 @@ import type {
   ProgramStep,
   Tracking,
 } from './programs'
+import { merchantPagesBackendFixture } from './pages-backend.fixture'
 import { href, parseRoute } from './routes'
 
 type Args = Record<string, unknown>
@@ -2224,6 +2225,323 @@ describe('program page', () => {
       expect(
         await within(track()).findByText('Waiting for your first payment.'),
       ).toBeInTheDocument()
+    })
+  })
+
+  describe('enrollment notice', () => {
+    const enrollmentPanel = () =>
+      screen.getByRole('heading', { name: 'Enrollment', level: 2 }).closest('section')!
+
+    it('stays hidden until there is a program, and on a database without notices', async () => {
+      signedInAs('owner')
+      await openProgram(programState(null))
+      expect(sent('enrollment')).toEqual([])
+      expect(
+        screen.queryByRole('heading', { name: 'Enrollment', level: 2 }),
+      ).not.toBeInTheDocument()
+      cleanup()
+
+      answers({ workspace_program_enrollment: refuse(null, 'PGRST202') })
+      await openProgram(programState(live()))
+      await waitFor(() => expect(sent('enrollment')).toEqual([{ p_workspace_id: 'ws-1' }]))
+      expect(
+        screen.queryByRole('heading', { name: 'Enrollment', level: 2 }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('saves a waitlist with the next start date, and turns it off again', async () => {
+      signedInAs('owner')
+      let saved: unknown = null
+      answers({
+        workspace_program_enrollment: () => ({
+          program: true,
+          can_manage: true,
+          enrollment: saved,
+        }),
+        workspace_program_set_enrollment: (args: Args) => {
+          const input = args.p_input as { status: string | null; next_start_on: string | null }
+          saved = input.status ? { ...input, updated_at: '2026-12-04T21:00:00Z' } : null
+          return { program: true, can_manage: true, enrollment: saved }
+        },
+      })
+      const user = await openProgram(programState(live()))
+      const panel = await waitFor(enrollmentPanel)
+      const save = within(panel).getByRole('button', { name: 'Save enrollment' })
+      expect(save).toBeDisabled()
+      expect(within(panel).queryByLabelText(/Next start date/)).not.toBeInTheDocument()
+
+      await user.click(within(panel).getByRole('button', { name: 'Waitlist' }))
+      fireEvent.change(within(panel).getByLabelText(/Next start date/), {
+        target: { value: '2027-01-11' },
+      })
+      await user.click(save)
+
+      await waitFor(() =>
+        expect(sent('set_enrollment')).toEqual([
+          {
+            p_workspace_id: 'ws-1',
+            p_input: { status: 'waitlist', next_start_on: '2027-01-11' },
+          },
+        ]),
+      )
+      expect(await screen.findByText('Creators now see that the waitlist is open')).toBeVisible()
+      expect(within(panel).getByRole('button', { name: 'Waitlist' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      expect(within(panel).getByLabelText(/Next start date/)).toHaveValue('2027-01-11')
+
+      await user.click(within(panel).getByRole('button', { name: 'Not shown' }))
+      await user.click(within(panel).getByRole('button', { name: 'Save enrollment' }))
+      await waitFor(() =>
+        expect(sent('set_enrollment').at(-1)).toEqual({
+          p_workspace_id: 'ws-1',
+          p_input: { status: null, next_start_on: null },
+        }),
+      )
+      expect(await screen.findByText('Creators no longer see an enrollment notice')).toBeVisible()
+    })
+
+    it('says why a save was refused and keeps what was chosen', async () => {
+      signedInAs('owner')
+      answers({
+        workspace_program_enrollment: { program: true, can_manage: true, enrollment: null },
+        workspace_program_set_enrollment: refuse('invalid_input'),
+      })
+      const user = await openProgram(programState(live()))
+      const panel = await waitFor(enrollmentPanel)
+      await user.click(within(panel).getByRole('button', { name: 'Open' }))
+      await user.click(within(panel).getByRole('button', { name: 'Save enrollment' }))
+      expect(await within(panel).findByRole('alert')).toBeInTheDocument()
+      expect(within(panel).getByRole('button', { name: 'Open' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+    })
+
+    it('shows analysts what creators see without letting them change it', async () => {
+      signedInAs('analyst')
+      answers({
+        workspace_program_enrollment: {
+          program: true,
+          can_manage: false,
+          enrollment: { status: 'open', next_start_on: null, updated_at: '2026-12-04T21:00:00Z' },
+        },
+      })
+      await openProgram(programState(live(), { can_manage: false }))
+      const panel = await waitFor(enrollmentPanel)
+      expect(within(panel).getByRole('button', { name: 'Open' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      expect(within(panel).getByRole('button', { name: 'Open' })).toBeDisabled()
+      expect(within(panel).getByText('Admins and the owner can change it.')).toBeInTheDocument()
+      expect(
+        within(panel).queryByRole('button', { name: 'Save enrollment' }),
+      ).not.toBeInTheDocument()
+    })
+  })
+
+  describe('content hub', () => {
+    const hubPanel = () =>
+      screen.getByRole('heading', { name: 'Content hub', level: 2 }).closest('section')!
+    const page = (over: Record<string, unknown> = {}) => ({
+      id: 'page-1',
+      key: 'ordering-coffee',
+      title: 'Ordering coffee',
+      description: 'Order a latte without freezing.',
+      url: 'https://learn.speaksix.app/lessons/ordering-coffee',
+      clicks: 12,
+      sales: 1,
+      ...over,
+    })
+    const hub = (pages: unknown[], over: Record<string, unknown> = {}) => ({
+      program: true,
+      can_manage: true,
+      site: 'speaksix.app',
+      pages,
+      ...over,
+    })
+
+    it('stays hidden without a program and on a database without pages', async () => {
+      signedInAs('owner')
+      answers({ workspace_program_pages: refuse(null, 'PGRST202') })
+      await openProgram(programState(live()))
+      await waitFor(() => expect(sent('pages')).toEqual([{ p_workspace_id: 'ws-1' }]))
+      expect(
+        screen.queryByRole('heading', { name: 'Content hub', level: 2 }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('reads the hub as the database sends it', async () => {
+      signedInAs('owner')
+      answers({ workspace_program_pages: merchantPagesBackendFixture.workspace_program_pages })
+      await openProgram(programState(live()))
+      const panel = await waitFor(hubPanel)
+      expect(within(panel).getByText(/Add pages from cohort-app\.io/)).toBeInTheDocument()
+      expect(
+        within(panel)
+          .getAllByRole('heading', { level: 3 })
+          .map((heading) => heading.textContent),
+      ).toEqual(['Ordering coffee', '¡Small talk!', 'Coffee, part two'])
+      expect(within(panel).getByText('1 click · 1 sale in the last 30 days')).toBeInTheDocument()
+    })
+
+    it('lists the pages with what they brought, and adds one', async () => {
+      signedInAs('owner')
+      let pages: unknown[] = [page()]
+      answers({
+        workspace_program_pages: () => hub(pages),
+        workspace_program_save_page: (args: Args) => {
+          const input = args.p_input as { title: string; url: string; description: string | null }
+          pages = [
+            ...pages,
+            page({ id: 'page-2', key: 'small-talk', ...input, clicks: 0, sales: 0 }),
+          ]
+          return hub(pages)
+        },
+      })
+      const user = await openProgram(programState(live()))
+      const panel = await waitFor(hubPanel)
+      expect(within(panel).getByText(/Add pages from speaksix\.app/)).toBeInTheDocument()
+      const list = within(panel).getByRole('list', { name: 'Pages creators can share' })
+      expect(within(list).getByRole('heading', { name: 'Ordering coffee' })).toBeInTheDocument()
+      expect(
+        within(list).getByRole('link', { name: 'learn.speaksix.app/lessons/ordering-coffee' }),
+      ).toHaveAttribute('target', '_blank')
+      expect(within(list).getByText('12 clicks · 1 sale in the last 30 days')).toBeInTheDocument()
+      expect(within(panel).getByRole('button', { name: 'Move Ordering coffee up' })).toBeDisabled()
+
+      await user.click(within(panel).getByRole('button', { name: /Add a page/ }))
+      const dialog = await screen.findByRole('dialog', { name: 'Add a page' })
+      await user.click(within(dialog).getByRole('button', { name: 'Add page' }))
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('Give the page a title.')
+      await user.type(within(dialog).getByLabelText('Title'), '  Small talk ')
+      await user.type(within(dialog).getByLabelText('Page address'), 'speaksix.app/x')
+      await user.click(within(dialog).getByRole('button', { name: 'Add page' }))
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('starting with https://')
+      await user.clear(within(dialog).getByLabelText('Page address'))
+      await user.type(
+        within(dialog).getByLabelText('Page address'),
+        'https://speaksix.app/lessons/small-talk',
+      )
+      await user.click(within(dialog).getByRole('button', { name: 'Add page' }))
+
+      await waitFor(() =>
+        expect(sent('save_page')).toEqual([
+          {
+            p_workspace_id: 'ws-1',
+            p_input: {
+              title: 'Small talk',
+              url: 'https://speaksix.app/lessons/small-talk',
+              description: null,
+            },
+          },
+        ]),
+      )
+      expect(await screen.findByText('Small talk added. Creators can share it now')).toBeVisible()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(within(hubPanel()).getByRole('heading', { name: 'Small talk' })).toBeInTheDocument()
+    })
+
+    it('says why the database refused a page and keeps the form open', async () => {
+      signedInAs('owner')
+      answers({
+        workspace_program_pages: hub([]),
+        workspace_program_save_page: () => ({
+          refused: true,
+          code: '22023',
+          details: 'page_off_site',
+        }),
+      })
+      const user = await openProgram(programState(live()))
+      const panel = await waitFor(hubPanel)
+      expect(within(panel).getByText(/No pages yet/)).toBeInTheDocument()
+      await user.click(within(panel).getByRole('button', { name: /Add a page/ }))
+      const dialog = await screen.findByRole('dialog', { name: 'Add a page' })
+      await user.type(within(dialog).getByLabelText('Title'), 'Elsewhere')
+      await user.type(within(dialog).getByLabelText('Page address'), 'https://elsewhere.io/x')
+      await user.click(within(dialog).getByRole('button', { name: 'Add page' }))
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent('From the database.')
+      expect(within(dialog).getByLabelText('Title')).toHaveValue('Elsewhere')
+    })
+
+    it('edits, moves and removes a page', async () => {
+      signedInAs('owner')
+      let pages = [
+        page(),
+        page({ id: 'page-2', key: 'small-talk', title: 'Small talk', clicks: 0, sales: 0 }),
+      ]
+      answers({
+        workspace_program_pages: () => hub(pages),
+        workspace_program_save_page: (args: Args) => {
+          const input = args.p_input as { id: string; title: string }
+          pages = pages.map((item) => (item.id === input.id ? { ...item, ...input } : item))
+          return hub(pages)
+        },
+        workspace_program_move_page: () => {
+          pages = [pages[1], pages[0]]
+          return hub(pages)
+        },
+        workspace_program_remove_page: (args: Args) => {
+          pages = pages.filter((item) => item.id !== args.p_page)
+          return hub(pages)
+        },
+      })
+      const user = await openProgram(programState(live()))
+      const panel = await waitFor(hubPanel)
+
+      await user.click(within(panel).getByRole('button', { name: 'Edit Ordering coffee' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Edit page' })
+      expect(within(dialog).getByLabelText('Page address')).toHaveValue(
+        'https://learn.speaksix.app/lessons/ordering-coffee',
+      )
+      await user.clear(within(dialog).getByLabelText('Title'))
+      await user.type(within(dialog).getByLabelText('Title'), 'Coffee order')
+      await user.click(within(dialog).getByRole('button', { name: 'Save page' }))
+      await waitFor(() =>
+        expect(sent('save_page')[0]).toEqual({
+          p_workspace_id: 'ws-1',
+          p_input: {
+            id: 'page-1',
+            title: 'Coffee order',
+            url: 'https://learn.speaksix.app/lessons/ordering-coffee',
+            description: 'Order a latte without freezing.',
+          },
+        }),
+      )
+
+      await user.click(await within(panel).findByRole('button', { name: 'Move Small talk up' }))
+      await waitFor(() =>
+        expect(sent('move_page')).toEqual([
+          { p_workspace_id: 'ws-1', p_page: 'page-2', p_direction: 'up' },
+        ]),
+      )
+      expect(
+        within(panel)
+          .getAllByRole('heading', { level: 3 })
+          .map((heading) => heading.textContent),
+      ).toEqual(['Small talk', 'Coffee order'])
+
+      await user.click(within(panel).getByRole('button', { name: 'Remove Small talk' }))
+      const confirm = await screen.findByRole('dialog', { name: 'Remove Small talk?' })
+      await user.click(within(confirm).getByRole('button', { name: 'Remove page' }))
+      await waitFor(() =>
+        expect(sent('remove_page')).toEqual([{ p_workspace_id: 'ws-1', p_page: 'page-2' }]),
+      )
+      expect(await screen.findByText('Small talk removed')).toBeVisible()
+      expect(within(panel).queryByRole('heading', { name: 'Small talk' })).not.toBeInTheDocument()
+    })
+
+    it('shows analysts the pages without letting them change them', async () => {
+      signedInAs('analyst')
+      answers({ workspace_program_pages: hub([page()], { can_manage: false }) })
+      await openProgram(programState(live(), { can_manage: false }))
+      const panel = await waitFor(hubPanel)
+      expect(within(panel).getByRole('heading', { name: 'Ordering coffee' })).toBeInTheDocument()
+      expect(within(panel).queryByRole('button', { name: /Add a page/ })).not.toBeInTheDocument()
+      expect(within(panel).queryByRole('button', { name: /Edit/ })).not.toBeInTheDocument()
+      expect(within(panel).getByText('Admins and the owner can change it.')).toBeInTheDocument()
     })
   })
 

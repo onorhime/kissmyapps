@@ -31,6 +31,9 @@ import type { LinkProgram, ProgramLink, ProgramLinks } from '../../features/part
 import { promoCodeLine, promoCodeNote } from '../../features/partner/links/promoCode'
 import type { PromoCodeShown } from '../../features/partner/links/promoCode'
 import { useProgramLinks } from '../../features/partner/links/useProgramLinks'
+import { ENROLLMENT_WORDS, nextStartLine } from '../../features/partner/links/enrollment'
+import type { ProgramEnrollment } from '../../features/partner/links/enrollment'
+import { useProgramEnrollments } from '../../features/partner/links/useProgramEnrollments'
 import type { LinkChange } from '../../features/partner/links/useProgramLinks'
 import { CopyButton } from '../feedback'
 import { copyText, useFeedback } from '../feedback-context'
@@ -43,6 +46,7 @@ import { JoinFirst, LoadFailed } from './shared'
 
 export function LinksPage({ gateway }: { gateway: PartnerDataGateway }) {
   const { state, retry, addLink, removeLink } = useProgramLinks(gateway)
+  const enrollments = useProgramEnrollments(gateway)
   const [chosen, setChosen] = useState<string | null>(null)
   const programs = state.status === 'ready' ? state.links.programs : []
   const program = programs.find((item) => item.program_id === chosen) ?? programs[0] ?? null
@@ -87,11 +91,27 @@ export function LinksPage({ gateway }: { gateway: PartnerDataGateway }) {
         <ProgramLinksView
           key={program.program_id}
           program={program}
+          enrollment={enrollments.get(program.slug) ?? null}
           links={state.links}
           addLink={addLink}
           removeLink={removeLink}
         />
       )}
+    </div>
+  )
+}
+
+/** What the brand says about places in its next start, above the link. */
+function Enrollment({ enrollment }: { enrollment: ProgramEnrollment }) {
+  const words = ENROLLMENT_WORDS[enrollment.status]
+  const start = nextStartLine(enrollment)
+  return (
+    <div className="pa-enrollment">
+      <div className="pa-enrollment-head">
+        <Pill tone={words.tone}>{words.label}</Pill>
+        {start && <span className="pa-strong">{start}</span>}
+      </div>
+      <p className="mc-muted">{words.info}</p>
     </div>
   )
 }
@@ -129,11 +149,13 @@ function Address({ url }: { url: string }) {
 
 function ProgramLinksView({
   program,
+  enrollment,
   links,
   addLink,
   removeLink,
 }: {
   program: LinkProgram
+  enrollment: ProgramEnrollment | null
   links: ProgramLinks
   addLink: (slug: string, name: string) => Promise<LinkChange>
   removeLink: (linkId: string) => Promise<LinkChange>
@@ -195,6 +217,7 @@ function ProgramLinksView({
         {(!program.working || program.funding_needed) && (
           <p className="pa-notice">{linkStatusLine(program)}</p>
         )}
+        {enrollment && <Enrollment enrollment={enrollment} />}
         <div className="pa-link-main">
           <p className="pa-link-url mc-mono">
             <span className="sr-only">Main link: </span>
@@ -203,7 +226,7 @@ function ProgramLinksView({
           <CopyButton
             value={main.url}
             what="Main link"
-            text="Copy link"
+            text={enrollment ? ENROLLMENT_WORDS[enrollment.status].copy : 'Copy link'}
             tone="primary"
             onRefused={() => setByHand(main)}
           />

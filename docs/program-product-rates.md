@@ -67,8 +67,8 @@ IDs on every checkout, as SpeakSix does) should use `kma_offer`.
 
 | Piece                                                       | Where                                                                                                       |
 | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Product list, sale codes, product on each commission        | `supabase/migrations/20261204120000_program_product_rates.sql`                                              |
-| Database suite (66 checks)                                  | `supabase/tests/database/99_program_product_rates.sql`                                                      |
+| Product list, sale codes, product on each commission        | `supabase/migrations/20261204140000_program_product_rates.sql`                                              |
+| Database suite (66 checks)                                  | `supabase/tests/database/101_program_product_rates.sql`                                                     |
 | Sale worker: `kma_offer` and the Stripe prices and products | `supabase/functions/program-sales-worker/stripe.ts`                                                         |
 | Merchant form, preview and Sales list                       | `src/merchant/screens/ProgramProducts.tsx`, `Program.tsx`                                                   |
 | Creator readers and pages                                   | `src/features/marketplace/model.ts`, `src/partner-app/pages/`                                               |

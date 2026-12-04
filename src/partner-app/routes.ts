@@ -5,7 +5,7 @@ import { programSlugFromHash } from '../features/marketplace/routing'
  * product to pick first, and money is shown for all programs together.
  */
 export type PartnerPage =
-  'performance' | 'links' | 'earnings' | 'marketplace' | 'account' | 'support'
+  'performance' | 'links' | 'content' | 'earnings' | 'marketplace' | 'account' | 'support'
 
 export interface PartnerRoute {
   page: PartnerPage
@@ -16,6 +16,7 @@ export interface PartnerRoute {
 export const PARTNER_PAGES: readonly PartnerPage[] = [
   'performance',
   'links',
+  'content',
   'earnings',
   'marketplace',
   'account',
@@ -28,6 +29,7 @@ const FORMER: Record<string, PartnerPage> = { payouts: 'earnings', profile: 'acc
 export const pageTitles: Record<PartnerPage, string> = {
   performance: 'Performance',
   links: 'Links',
+  content: 'Content hub',
   earnings: 'Earnings',
   marketplace: 'Marketplace',
   account: 'Account',

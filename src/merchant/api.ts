@@ -483,6 +483,45 @@ export interface CreatorStepsState {
   funnel: { id: string; name: string; project_id: string } | null
 }
 
+/** What creators read about places in the program's next start, if the merchant says. */
+/** A page of the brand's site that creators can link to (Program page, "Content hub"). */
+export interface ProgramPage {
+  id: string
+  /** What a creator link carries as ?content=. It never changes, so shared links keep working. */
+  key: string
+  title: string
+  description: string | null
+  url: string
+  /** Over the last 30 days, across all creators. */
+  clicks: number
+  sales: number
+}
+
+export interface ProgramPagesState {
+  program: boolean
+  can_manage: boolean
+  /** The site pages must be on, such as "speaksix.com"; null without a landing page. */
+  site: string | null
+  pages: ProgramPage[]
+}
+
+export interface ProgramPageInput {
+  id?: string
+  title: string
+  url: string
+  description: string | null
+}
+
+export interface ProgramEnrollmentState {
+  program: boolean
+  can_manage: boolean
+  enrollment: {
+    status: 'open' | 'waitlist' | 'closed'
+    next_start_on: string | null
+    updated_at: string
+  } | null
+}
+
 export interface FunnelOptions {
   events: { name: string; description: string | null; last_seen: string }[]
   screens: { screen: string; users: number }[]
@@ -1217,6 +1256,34 @@ export const api = {
     rpc<CreatorStepsState>('workspace_creator_steps', { p_project: project }),
   showCreatorSteps: (funnel: string, show: boolean) =>
     rpc<CreatorStepsState>('workspace_show_creator_steps', { p_funnel: funnel, p_show: show }),
+  programEnrollment: (workspace: string) =>
+    rpc<ProgramEnrollmentState>('workspace_program_enrollment', { p_workspace_id: workspace }),
+  setProgramEnrollment: (
+    workspace: string,
+    input: { status: 'open' | 'waitlist' | 'closed' | null; next_start_on: string | null },
+  ) =>
+    rpc<ProgramEnrollmentState>('workspace_program_set_enrollment', {
+      p_workspace_id: workspace,
+      p_input: input,
+    }),
+  programPages: (workspace: string) =>
+    rpc<ProgramPagesState>('workspace_program_pages', { p_workspace_id: workspace }),
+  saveProgramPage: (workspace: string, input: ProgramPageInput) =>
+    rpc<ProgramPagesState>('workspace_program_save_page', {
+      p_workspace_id: workspace,
+      p_input: input,
+    }),
+  removeProgramPage: (workspace: string, page: string) =>
+    rpc<ProgramPagesState>('workspace_program_remove_page', {
+      p_workspace_id: workspace,
+      p_page: page,
+    }),
+  moveProgramPage: (workspace: string, page: string, direction: 'up' | 'down') =>
+    rpc<ProgramPagesState>('workspace_program_move_page', {
+      p_workspace_id: workspace,
+      p_page: page,
+      p_direction: direction,
+    }),
   funnelOptions: (project: string) =>
     rpc<FunnelOptions>('analytics_funnel_options', { p_project: project }),
   funnelReport: (

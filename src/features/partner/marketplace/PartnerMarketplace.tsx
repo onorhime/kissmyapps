@@ -42,7 +42,17 @@ import type {
   PartnerProgramView,
   ProgramMembership,
 } from './programs'
+import { ENROLLMENT_WORDS, enrollmentLine, nextStartLine } from '../links/enrollment'
+import type { EnrollmentStatus, ProgramEnrollment } from '../links/enrollment'
+import { useProgramEnrollments } from '../links/useProgramEnrollments'
 import './PartnerMarketplace.css'
+
+/** The marketplace's pill tones for what a brand says about enrollment. */
+const ENROLLMENT_TONE: Record<EnrollmentStatus, 'good' | 'waiting' | 'quiet'> = {
+  open: 'good',
+  waitlist: 'waiting',
+  closed: 'quiet',
+}
 
 /**
  * The Marketplace page of the partner dashboard: the creator's programs and every program
@@ -206,6 +216,7 @@ function MarketplaceList({ gateway }: { gateway: PartnerDataGateway }) {
   // Earnings are an extra line on a card: the list never waits for them or fails with them.
   const earningsState = useProgramEarnings(gateway).state
   const earnings = earningsState.status === 'ready' ? earningsState.earnings : null
+  const enrollments = useProgramEnrollments(gateway)
 
   return (
     <>
@@ -248,7 +259,12 @@ function MarketplaceList({ gateway }: { gateway: PartnerDataGateway }) {
               <h2 id="pmk-yours">Your programs</h2>
               <div className="pmk-memberships">
                 {memberships.map((membership) => (
-                  <MembershipCard key={membership.id} membership={membership} earnings={earnings} />
+                  <MembershipCard
+                    key={membership.id}
+                    membership={membership}
+                    earnings={earnings}
+                    enrollment={enrollments.get(membership.program.slug) ?? null}
+                  />
                 ))}
               </div>
             </section>
@@ -263,7 +279,13 @@ function MarketplaceList({ gateway }: { gateway: PartnerDataGateway }) {
                 programs={data.programs}
                 hrefFor={(program) => marketplaceHash(program.slug)}
                 statusFor={(program) => {
-                  if (!program.membership_status) return null
+                  const enrollment = enrollments.get(program.slug)
+                  if (!program.membership_status)
+                    return enrollment ? (
+                      <StatusPill tone={ENROLLMENT_TONE[enrollment.status]}>
+                        {ENROLLMENT_WORDS[enrollment.status].label}
+                      </StatusPill>
+                    ) : null
                   const standing = membershipStanding(program.membership_status)
                   return <StatusPill tone={standing.tone}>{standing.label}</StatusPill>
                 }}
@@ -325,9 +347,11 @@ function WhatYouEarn({ program }: { program: MarketplaceProgram }) {
 function MembershipCard({
   membership,
   earnings,
+  enrollment,
 }: {
   membership: ProgramMembership
   earnings: ProgramEarnings | null
+  enrollment: ProgramEnrollment | null
 }) {
   const { program } = membership
   const earned = earningsLine(
@@ -365,6 +389,9 @@ function MembershipCard({
         <PromoCodeBody promo={membership.promo_code} brand={brandOf(program)} compact />
       )}
       {earned && <p className="pe-card-line">{earned}</p>}
+      {current && enrollment && membership.program_status !== 'archived' && (
+        <p className="pmk-member-line">{enrollmentLine(enrollment)}</p>
+      )}
       {line && <p className="pmk-member-line">{line}</p>}
       {!current && membership.decision_note && (
         <p className="pmk-quote">{membership.decision_note}</p>
@@ -417,6 +444,7 @@ function ProgramPage({ gateway, slug }: { gateway: PartnerDataGateway; slug: str
   const checkboxId = useId()
   const view = state.status === 'ready' ? state.view : null
   const programName = view?.program.name ?? null
+  const enrollment = useProgramEnrollments(gateway).get(slug) ?? null
 
   useEffect(() => {
     let current = true
@@ -849,6 +877,14 @@ function ProgramPage({ gateway, slug }: { gateway: PartnerDataGateway; slug: str
       <div className="page-heading">
         <div>
           <h1>{member ? program.name : `Join ${program.name}`}</h1>
+          {enrollment && (
+            <p className="pmk-enrollment">
+              <StatusPill tone={ENROLLMENT_TONE[enrollment.status]}>
+                {ENROLLMENT_WORDS[enrollment.status].label}
+              </StatusPill>
+              <span>{nextStartLine(enrollment) ?? ENROLLMENT_WORDS[enrollment.status].info}</span>
+            </p>
+          )}
         </div>
       </div>
       <div className={`pmk-join ${member ? 'pmk-join-member' : ''}`}>

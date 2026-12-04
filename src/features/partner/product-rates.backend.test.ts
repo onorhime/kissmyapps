@@ -12,7 +12,7 @@ import { PerformanceUnreadable, readProgramPerformance } from './performance/per
 import { productRatesBackendFixture as backend } from './product-rates-backend.fixture'
 
 // The creator's readers against what the database returns for a program that pays each product
-// at its own rate (suite 99 of the database tests): SpeakSix pays 30% on the Marathon, 20% on
+// at its own rate (suite 101 of the database tests): SpeakSix pays 30% on the Marathon, 20% on
 // Premium and $5.00 on Coaching for 3 months; Rival Reader pays one commission.
 
 const HEADLINE = '30% on English Speaking Marathon, 20% on SpeakSix Premium, $5.00 on Coaching'

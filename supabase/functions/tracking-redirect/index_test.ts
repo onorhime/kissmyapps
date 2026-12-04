@@ -109,12 +109,16 @@ Deno.test("readable and legacy redirects share session hashes, attribution token
   }
 });
 
-/** Runs the handler against a database stand-in that answers every click RPC with `row`. */
+/**
+ * Runs the handler against a database stand-in that answers every click RPC with `row`, or
+ * with what `answer` returns for that RPC when it returns a response.
+ */
 async function withClickAnswer(
   row: Record<string, unknown>,
   run: (
     calls: { url: string; body: Record<string, unknown> }[],
   ) => Promise<void>,
+  answer?: (rpcName: string) => Response | null,
 ): Promise<void> {
   const names = [
     "SUPABASE_URL",
@@ -133,6 +137,8 @@ async function withClickAnswer(
     );
     globalThis.fetch = (input, init) => {
       calls.push({ url: String(input), body: JSON.parse(String(init?.body)) });
+      const own = answer?.(String(input).split("/rpc/")[1] ?? "");
+      if (own) return Promise.resolve(own);
       return Promise.resolve(
         new Response(JSON.stringify([row]), {
           headers: { "Content-Type": "application/json" },
@@ -264,5 +270,97 @@ Deno.test("a recorded click still starts a session and carries its click id; a c
       assertEquals(response.headers.get("location"), null);
       assertEquals(response.headers.get("set-cookie"), null);
     },
+  );
+});
+
+Deno.test("a readable link with ?content asks for that page; a malformed key or a legacy link does not", async () => {
+  const { handleTrackingRedirect } = await import("./index.ts");
+  await withClickAnswer({
+    click_id: "e".repeat(48),
+    destination_url: "https://learn.lingo-app.io/lessons/ordering-coffee",
+    is_bot: false,
+  }, async (calls) => {
+    const response = await handleTrackingRedirect(
+      new Request(
+        "https://go.kissmyapps.dev/lingo/ada-okafor/tiktok?content=ordering-coffee",
+      ),
+    );
+    assertEquals(response.status, 302);
+    assertEquals(
+      response.headers.get("location"),
+      `https://learn.lingo-app.io/lessons/ordering-coffee?kma_click=${
+        "e".repeat(48)
+      }`,
+    );
+    assertEquals(
+      calls[0].url.endsWith("/rpc/register_program_page_click"),
+      true,
+    );
+    assertEquals(calls[0].body.p_path, "/lingo/ada-okafor/tiktok");
+    assertEquals(calls[0].body.p_page, "ordering-coffee");
+    assertEquals(typeof calls[0].body.p_context, "object");
+
+    for (
+      const path of [
+        "/lingo/ada-okafor?content=Ordering%20Coffee",
+        "/lingo/ada-okafor?content=" + "a".repeat(49),
+        "/lingo/ada-okafor?content=",
+      ]
+    ) {
+      await handleTrackingRedirect(
+        new Request(`https://go.kissmyapps.dev${path}`),
+      );
+    }
+    await handleTrackingRedirect(
+      new Request(
+        "https://go.kissmyapps.dev/r/ada-okafor/abcdefghijklmnop?content=ordering-coffee",
+      ),
+    );
+    assertEquals(
+      calls.slice(1).map((call) => call.url.split("/rpc/")[1]),
+      [
+        "register_short_tracking_click",
+        "register_short_tracking_click",
+        "register_short_tracking_click",
+        "register_tracking_click",
+      ],
+    );
+  });
+});
+
+Deno.test("a page link against a database without pages opens the landing page as before", async () => {
+  const { handleTrackingRedirect } = await import("./index.ts");
+  await withClickAnswer(
+    {
+      click_id: "f".repeat(48),
+      destination_url: "https://lingo-app.io/start",
+      is_bot: false,
+    },
+    async (calls) => {
+      const response = await handleTrackingRedirect(
+        new Request(
+          "https://go.kissmyapps.dev/lingo/ada-okafor?content=lesson-1",
+        ),
+      );
+      assertEquals(response.status, 302);
+      assertEquals(
+        response.headers.get("location"),
+        `https://lingo-app.io/start?kma_click=${"f".repeat(48)}`,
+      );
+      assertEquals(calls.map((call) => call.url.split("/rpc/")[1]), [
+        "register_program_page_click",
+        "register_short_tracking_click",
+      ]);
+    },
+    (rpcName) =>
+      rpcName === "register_program_page_click"
+        ? new Response(
+          JSON.stringify({
+            code: "PGRST202",
+            message: "Could not find the function",
+          }),
+          { status: 404, headers: { "Content-Type": "application/json" } },
+        )
+        : null,
   );
 });

@@ -8139,3 +8139,82 @@ ul.mc-panel.mc-crt-list > li:first-child {
 .mc-creator-steps .mc-switch {
   margin-top: 2px;
 }
+
+/* Enrollment on the Program page: a fieldset that looks like the other field columns. */
+.mc-prog-enrollment {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mc-prog-enrollment .mc-segmented {
+  justify-self: start;
+}
+.mc-prog-enrollment .mc-field {
+  max-width: 240px;
+}
+
+/* Program page: the content hub, pages of the brand's site creators can share. */
+.mc-pages {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--mc-rule);
+  border-radius: 10px;
+  list-style: none;
+}
+.mc-page-row {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+}
+.mc-page-row + .mc-page-row {
+  border-top: 1px solid var(--mc-rule);
+}
+.mc-page-text {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.mc-page-text h3 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.mc-page-text p {
+  color: var(--mc-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+.mc-page-url {
+  overflow-wrap: anywhere;
+  color: var(--mc-muted);
+  font-size: 12px;
+  line-height: 18px;
+  text-decoration: none;
+}
+.mc-page-url:hover {
+  color: var(--mc-text);
+  text-decoration: underline;
+}
+.mc-page-text .mc-page-results {
+  color: var(--mc-text);
+}
+.mc-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-left: -6px;
+}
+.mc-page-actions .mc-btn {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.mc-pages-empty {
+  padding: 16px;
+  border: 1px dashed var(--mc-control);
+  border-radius: 10px;
+  color: var(--mc-muted);
+  font-size: 13px;
+}

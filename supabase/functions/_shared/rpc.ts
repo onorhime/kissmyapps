@@ -78,9 +78,39 @@ export async function registerShortTrackingClick(
   });
 }
 
+/**
+ * A readable link with ?content=<page key>: the same click, sent to that page of the
+ * program instead of its landing page. A database from before pages answers as before.
+ */
+export async function registerProgramPageClick(
+  client: SupabaseClient,
+  shortPath: string,
+  pageKey: string,
+  context: TrackingContext,
+): Promise<TrackingRegistration> {
+  try {
+    return await registerClick(client, "register_program_page_click", {
+      p_path: shortPath,
+      p_page: pageKey,
+      p_context: context,
+    });
+  } catch (error) {
+    if (
+      error instanceof DatabaseBoundaryError &&
+      error.databaseCode === "PGRST202"
+    ) {
+      return await registerShortTrackingClick(client, shortPath, context);
+    }
+    throw error;
+  }
+}
+
 async function registerClick(
   client: SupabaseClient,
-  functionName: "register_tracking_click" | "register_short_tracking_click",
+  functionName:
+    | "register_tracking_click"
+    | "register_short_tracking_click"
+    | "register_program_page_click",
   input: Record<string, unknown>,
 ): Promise<TrackingRegistration> {
   const { data, error } = await client.rpc(functionName, input);

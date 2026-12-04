@@ -35,7 +35,7 @@ const row = (changes: Partial<ProductRow> = {}): ProductRow => ({
 })
 
 // The program form against what the database really returns for a program that pays each
-// product at its own rate (suite 99_program_product_rates.sql).
+// product at its own rate (suite 101_program_product_rates.sql).
 describe('rates per product and the real backend answers', () => {
   it('reads the product list with its codes, and opens the form with it', () => {
     const program = saved()

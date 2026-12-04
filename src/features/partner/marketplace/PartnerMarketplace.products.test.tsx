@@ -7,7 +7,7 @@ import { readPartnerProgramView } from './programs'
 import type { PartnerProgramView } from './programs'
 
 // The page of a program that pays each product at its own rate, as partner_program_detail
-// answers it (suite 99 of the database tests).
+// answers it (suite 101 of the database tests).
 
 function openProgram(view: unknown) {
   const gateway = {

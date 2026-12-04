@@ -1,11 +1,11 @@
 // What the program functions return for a program that pays each product at its own rate. These
-// are the real captures of the database suite supabase/tests/database/99_program_product_rates.sql
+// are the real captures of the database suite supabase/tests/database/101_program_product_rates.sql
 // (the lines "capture product_rates_program" and "capture product_rates_sales"). The readers
 // (programs.products.backend.test.ts) check these shapes; the figures are not what the tests
 // rely on.
 // To refresh: KMA_DB_TEST_OUTPUT=/tmp/out.txt PG_RUN_AS=postgres node --test
 // scripts/merchant-analytics-db.test.mjs, then copy the JSON after each "capture <name>" of
-// suite 99.
+// suite 101.
 
 export const programProductsBackendFixture: Record<string, unknown> = {
   program: {
