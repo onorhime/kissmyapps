@@ -1682,6 +1682,7 @@ export const rewardsBackendFixture: Record<string, unknown> = {
       auto_topup: true,
       fees_minor: 437,
       topup_limit: null,
+      owed: null,
       topup_problem: null,
       reserved_minor: 2970,
       available_minor: 495193,

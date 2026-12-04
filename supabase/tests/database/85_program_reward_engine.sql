@@ -390,15 +390,16 @@ begin
       from public.program_balance_accounts a)
     and not exists (select 1 from public.program_balance_entries e
       where e.kind in ('commission_reserved', 'fee_reserved') and e.available_after_minor < 0)
-    and (select coalesce(bool_and(-(c.amount_minor + c.fee_minor) = coalesce((select sum(e.amount_minor)
-          from public.program_balance_entries e where e.commission_id = c.id), 0)
+    -- An owed commission has nothing set aside yet.
+    and (select coalesce(bool_and((case when c.status = 'owed' then 0 else -(c.amount_minor + c.fee_minor) end)
+          = coalesce((select sum(e.amount_minor) from public.program_balance_entries e where e.commission_id = c.id), 0)
         and (case when c.status = 'approved' then c.amount_minor else 0 end) = coalesce((select sum(e.amount_minor)
           from public.program_creator_entries e where e.commission_id = c.id), 0)
-        and (c.status in ('held', 'approved') or c.amount_minor + c.fee_minor = 0)), true)
+        and (c.status in ('owed', 'held', 'approved') or c.amount_minor + c.fee_minor = 0)), true)
       from public.program_commissions c)
     and not exists (select 1 from public.program_reward_awards a
       left join public.program_commissions c on c.award_id = a.id
-      where (a.status = 'earned') is distinct from coalesce(c.status in ('held', 'approved'), false)
+      where (a.status = 'earned') is distinct from coalesce(c.status in ('owed', 'held', 'approved'), false)
         or (a.status = 'rejected') is distinct from coalesce(c.status = 'reversed', false)
         or (a.status = 'not_earned' and c.id is not null))
     and pg_temp.service('select public.program_reward_health()')->>'ledger_mismatches' = '0'
@@ -1150,29 +1151,41 @@ select kma_internal.program_balance_post((pg_temp.account('acme')).id, 'adjustme
 select pg_temp.visit(k, 'ada', 'TikTok', now() - interval '2 hours') from unnest(array['z1', 'z2', 'z3']) k;
 select pg_temp.event('z1', 'z1', 'signup_completed', clock_timestamp());
 select pg_temp.keep('tick_z1', pg_temp.tick());
-select pg_temp.check(pg_temp.kept('tick_z1') = '{"judged":1,"earned":0,"approved":0,"remaining":0}'
-  and pg_temp.aw('z1') = 'creator_ada not_earned:balance_empty 200'
+select pg_temp.check(pg_temp.kept('tick_z1') = '{"judged":1,"earned":1,"approved":0,"remaining":0}'
+  and pg_temp.aw('z1') = 'creator_ada earned 200, owed 200+20'
   and (pg_temp.award('z1')).member_id = (pg_temp.member('ada', 'acme')).id and (pg_temp.award('z1')).terms_version = 3
+  and (pg_temp.com('z1')).owed_since is not null and pg_temp.moved('z1') = ''
   and pg_temp.available('acme') = 210
   and (select e.kind = 'adjustment' from public.program_balance_entries e
     where e.account_id = (pg_temp.account('acme')).id order by e.seq desc limit 1)
-  and (select p.status = 'paused' and p.pause_reason = 'balance_empty' from pg_temp.program('acme') p)
-  and exists (select 1 from public.audit_logs l where l.action = 'affiliate_program_balance_paused'
-    and l.target_id = (pg_temp.program('acme')).id),
-  'a reward the balance cannot cover with its fee earns nothing: neither part is set aside, there is no commission, '
-    || 'and the program pauses');
-select pg_temp.check(pg_temp.open('ada', 'acme', 'TikTok')->>'click_id' is null and pg_temp.n('public.program_reward_events') = 6,
-  'while the program is paused for its balance its links credit nothing, and its events are still judged');
+  and (select p.status = 'live' and p.pause_reason is null from pg_temp.program('acme') p)
+  and not exists (select 1 from public.audit_logs l where l.action = 'affiliate_program_balance_paused'
+    and l.target_id = (pg_temp.program('acme')).id)
+  and pg_temp.books(),
+  'a reward the balance cannot cover with its fee is still earned: it is owed, nothing is set aside, '
+    || 'and the program stays live');
+select pg_temp.check(pg_temp.open('ada', 'acme', 'TikTok')->>'click_id' is not null and pg_temp.n('public.program_reward_events') = 6,
+  'its links keep crediting while the reward waits for funds');
 select pg_temp.event('z2', 'z2', 'signup_completed', clock_timestamp());
-select pg_temp.check(pg_temp.tick()->>'earned' = '0' and pg_temp.aw('z2') = 'creator_ada not_earned:program_paused 200',
-  'an event that arrives meanwhile is not counted');
--- Money arrives: the program is live again and rewards earn.
+select pg_temp.check(pg_temp.tick()->>'earned' = '1' and pg_temp.aw('z2') = 'creator_ada earned 200, owed 200+20'
+  and pg_temp.available('acme') = 210,
+  'a reward that arrives meanwhile is owed too, behind the first');
+-- The merchant rejects the second while it is owed: nothing was set aside, so nothing comes back.
+select pg_temp.check(pg_temp.call('owner', pg_temp.reject_sql('acme', jsonb_build_object('award_ids', pg_temp.award_ids('z2'),
+    'reason', 'duplicate'))) = '{"rejected":1,"returned_minor":0}'
+  and pg_temp.aw('z2') = 'creator_ada rejected 200, reversed 0+0' and pg_temp.moved('z2') = ''
+  and pg_temp.available('acme') = 210 and pg_temp.books(),
+  'an owed reward can be rejected; nothing moves');
+-- Money arrives: what is owed is set aside first.
 select pg_temp.fund('acme', 50000);
-select pg_temp.check(kma_internal.program_balance_resume((pg_temp.account('acme')).id) and (pg_temp.program('acme')).status = 'live',
-  'money arrives and the program is live again');
+select pg_temp.check(kma_internal.program_commission_fund((pg_temp.account('acme')).id) = 1
+  and pg_temp.aw('z1') = 'creator_ada earned 200, held 200+20'
+  and pg_temp.moved('z1') = 'commission_reserved -200, fee_reserved -20'
+  and pg_temp.available('acme') = 50210 - 220 and pg_temp.books(),
+  'money arrives and the owed reward is set aside with its fee');
 select pg_temp.event('z3', 'z3', 'signup_completed', clock_timestamp());
 select pg_temp.check(pg_temp.tick()->>'earned' = '1' and pg_temp.aw('z3') = 'creator_ada earned 200, held 200+20'
-  and pg_temp.available('acme') = 50210 - 220 and pg_temp.books(), 'the next event earns, and the books balance');
+  and pg_temp.available('acme') = 50210 - 440 and pg_temp.books(), 'the next event earns, and the books balance');
 
 -- A program that pays for both, with no balance yet, in another currency --------------------------------
 -- Quiet Club's terms now also pay 3.00 EUR for an account. It never opened a balance.
@@ -1188,14 +1201,14 @@ select pg_temp.visit('k2', 'eve', 'Main link', now() - interval '2 hours', 'quie
 select pg_temp.event('k1', 'k1', 'signup_completed', clock_timestamp());
 select pg_temp.check(pg_temp.pays_for('quiet') = 'project_quiet:signup_completed'
   and pg_temp.tick() = '{"judged":1,"earned":0,"approved":0,"remaining":0}'
-  and pg_temp.aw('k1') = 'creator_eve not_earned:balance_empty 300' and (pg_temp.award('k1')).currency = 'EUR'
+  and pg_temp.aw('k1') = 'creator_eve not_earned:currency_mismatch 300' and (pg_temp.award('k1')).currency = 'EUR'
   and (pg_temp.award('k1')).reward_label = 'Joined the club'
-  and (select p.status = 'paused' and p.pause_reason = 'balance_empty' from pg_temp.program('quiet') p),
-  'a program with no balance earns nothing for an event and pauses');
+  and (select p.status = 'live' and p.pause_reason is null from pg_temp.program('quiet') p),
+  'before it has a balance, a program still counts nothing in another currency than its own (its balance will be in dollars)');
 select pg_temp.open_account('quiet', 'quiet_owner');
 select pg_temp.fund('quiet', 20000);
-select pg_temp.check(kma_internal.program_balance_resume((pg_temp.account('quiet')).id) and (pg_temp.account('quiet')).currency = 'USD',
-  'Quiet Club opens a balance in dollars and is live again');
+select pg_temp.check((pg_temp.account('quiet')).currency = 'USD' and (pg_temp.program('quiet')).status = 'live',
+  'Quiet Club opens a balance in dollars');
 select pg_temp.event('k2', 'k2', 'signup_completed', clock_timestamp());
 select pg_temp.check(pg_temp.tick()->>'earned' = '0' and pg_temp.aw('k2') = 'creator_eve not_earned:currency_mismatch 300'
   and pg_temp.available('quiet') = 20000 and (pg_temp.program('quiet')).status = 'live',
@@ -1225,15 +1238,15 @@ select pg_temp.check((select pg_temp.keys(a) = 'awards budget can_manage creator
 -- The three events of twenty days ago are of this month only when this month is that old.
 select pg_temp.check((select a->'budget' = jsonb_build_object('month', to_char(now() at time zone 'UTC', 'YYYY-MM'),
         'budget_minor', 50000, 'daily_limit_minor', 5000, 'fee_bps', 1000,
-        'used_minor', 200 + 200 + 500 + 500 + 600 + 100 + 200 + 200 + 200 + 200 + 200
+        'used_minor', 200 + 200 + 500 + 500 + 600 + 100 + 200 + 200 + 200 + 200 + 200 + 200
           + case when now() - interval '20 days' >= m.start then 200 else 0 end
           + case when now() - interval '20 days' + interval '1 hour' >= m.start then 500 else 0 end
           + case when now() - interval '20 days' + interval '2 hours' >= m.start then 200 else 0 end)
       and a->'rewards' = jsonb_build_array(
         jsonb_build_object('key', 'signup_completed', 'label', 'Account created', 'amount_minor', 200,
-          'count', 7 + case when now() - interval '20 days' >= m.start then 1 else 0 end
+          'count', 8 + case when now() - interval '20 days' >= m.start then 1 else 0 end
             + case when now() - interval '20 days' + interval '2 hours' >= m.start then 1 else 0 end,
-          'amount_total_minor', 1400 + case when now() - interval '20 days' >= m.start then 200 else 0 end
+          'amount_total_minor', 1600 + case when now() - interval '20 days' >= m.start then 200 else 0 end
             + case when now() - interval '20 days' + interval '2 hours' >= m.start then 200 else 0 end),
         jsonb_build_object('key', 'trial_started', 'label', 'Trial started', 'amount_minor', 600,
           'count', 3 + case when now() - interval '20 days' + interval '1 hour' >= m.start then 1 else 0 end,
@@ -1247,10 +1260,10 @@ select pg_temp.check((select jsonb_array_length(a->'creators') = 4
       and (select string_agg(c->>'name', ', ' order by n) from jsonb_array_elements(a->'creators') with ordinality x(c, n))
         = 'Ada Okafor, Ben Creator, Cy Park, Dee Vale'
       and pg_temp.creator_of(a, 'Ada Okafor') - 'clicks' = jsonb_build_object('member_id', (pg_temp.member('ada', 'acme')).id,
-        'name', 'Ada Okafor', 'people', 8, 'went_further', 2,
-        'counts', '[{"key":"signup_completed","count":8},{"key":"trial_started","count":4},{"key":"quiz_done","count":1}]'::jsonb,
-        'earned_minor', 8 * 200 + 500 + 500 + 600 + 500 + 100, 'pending_minor', 6 * 200 + 500 + 500 + 600 + 100,
-        'rejected', 1, 'not_counted', 7)
+        'name', 'Ada Okafor', 'people', 9, 'went_further', 2,
+        'counts', '[{"key":"signup_completed","count":9},{"key":"trial_started","count":4},{"key":"quiz_done","count":1}]'::jsonb,
+        'earned_minor', 9 * 200 + 500 + 500 + 600 + 500 + 100, 'pending_minor', 7 * 200 + 500 + 500 + 600 + 100,
+        'rejected', 2, 'not_counted', 5)
       and pg_temp.creator_of(a, 'Ben Creator') - 'clicks' = jsonb_build_object('member_id', (pg_temp.member('ben', 'acme')).id,
         'name', 'Ben Creator', 'people', 1, 'went_further', 1,
         'counts', '[{"key":"signup_completed","count":1},{"key":"trial_started","count":0},{"key":"quiz_done","count":0}]'::jsonb,
@@ -1296,7 +1309,7 @@ select pg_temp.check((select jsonb_array_length(a->'awards') = 45 and pg_temp.n(
         = pg_temp.n('public.program_commissions where award_id is not null and status = ''held'' and program_id = '
           || quote_literal((pg_temp.program('acme')).id))
       and (select string_agg(distinct s->>'reason', ' ' order by s->>'reason') from jsonb_array_elements(a->'awards') s)
-        = 'already_rewarded balance_empty budget_reached daily_limit not_a_member not_in_terms own_action program_paused'
+        = 'already_rewarded budget_reached daily_limit not_a_member not_in_terms own_action program_paused'
     from (select pg_temp.kept('busy') as a) x),
   'the rewards are listed newest first, each with its creator, the link it came through, what it is worth, its status '
     || 'and why it was not counted; the ones on hold can be rejected');
@@ -1320,14 +1333,14 @@ select pg_temp.check((select pg_temp.listed(a) = 'u1 o3_again b2_trial o3 l1 j5 
   'the list can be of one creator; the budget, the rewards and the creators stay those of the program');
 select pg_temp.capture('workspace_program_rewards.pending_only', pg_temp.keep('pending',
   pg_temp.rewards('admin', 'acme', '{"status":"pending"}')));
-select pg_temp.check((select pg_temp.listed(a) = 'z3 m2 m1 f2 f1 a1_quiz a2_trial a1_trial l1_trial l1 a1'
+select pg_temp.check((select pg_temp.listed(a) = 'z3 z1 m2 m1 f2 f1 a1_quiz a2_trial a1_trial l1_trial l1 a1'
       and (select bool_and(s @> '{"status":"pending","can_reject":true,"reason":null}') from jsonb_array_elements(a->'awards') s)
       and a->>'can_manage' = 'true'
     from (select pg_temp.kept('pending') as a) x)
-  and pg_temp.listed(pg_temp.rewards('owner', 'acme', '{"status":"rejected"}')) = 'b2_trial g1 o3 w1'
+  and pg_temp.listed(pg_temp.rewards('owner', 'acme', '{"status":"rejected"}')) = 'z2 b2_trial g1 o3 w1'
   and pg_temp.listed(pg_temp.rewards('owner', 'acme', '{"status":"approved"}')) = 'x2 x1_trial x1 j7 j5 j6 j3 j2 j1 i7 i6 i3 i2 i1'
   and pg_temp.listed(pg_temp.rewards('owner', 'acme', '{"status":"not_counted"}'))
-    = 'z2 z1 u1 o3_again h1 g2 c1_quiz a1_again d1 o2 o1 l1_again j8 j4 i5 i4'
+    = 'u1 o3_again h1 g2 c1_quiz a1_again d1 o2 o1 l1_again j8 j4 i5 i4'
   and pg_temp.listed(pg_temp.rewards('owner', 'acme', jsonb_build_object('status', 'rejected',
     'member_id', (pg_temp.member('ben', 'acme')).id))) = 'b2_trial o3'
   and pg_temp.listed(pg_temp.rewards('owner', 'acme', jsonb_build_object('member_id', (pg_temp.member('eve', 'quiet')).id))) = ''

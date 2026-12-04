@@ -429,6 +429,7 @@ describe('reading answers', () => {
         topup_amount_minor: 10000,
         topup_problem: null,
         topup_limit: null,
+        owed: null,
       },
       min_deposit_minor: 5000,
       fee_bps: 1000,
@@ -484,6 +485,26 @@ describe('reading answers', () => {
       readBalance(balanceState({ account: account({ available_minor: -294 }) })).account
         ?.available_minor,
     ).toBe(-294)
+  })
+
+  it('reads what is owed, and never shows money owed that it cannot read as nothing owed', () => {
+    const since = '2026-11-25T21:17:20.047055+00:00'
+    expect(
+      readBalance(
+        balanceState({ account: account({ owed: { count: 2, amount_minor: 5280, since } }) }),
+      ).account?.owed,
+    ).toEqual({ count: 2, amount_minor: 5280, since })
+    // Nothing owed, and an answer from before owed commissions.
+    expect(readBalance(balanceState({ account: account({ owed: null }) })).account?.owed).toBeNull()
+    expect(readBalance(balanceState()).account?.owed).toBeNull()
+    for (const bad of [
+      { count: 2, amount_minor: '5280', since },
+      { count: null, amount_minor: 5280, since },
+      { amount_minor: 5280 },
+    ])
+      expect(() => readBalance(balanceState({ account: account({ owed: bad }) }))).toThrow(
+        ProgramError,
+      )
   })
 
   it('reads a balance that is switched off without asking for the rest', () => {
@@ -1403,13 +1424,50 @@ describe('balance page: what needs the merchant', () => {
     const user = await openBalance(pausedState())
     const alert = attention() as HTMLElement
     expect(alert).toHaveTextContent(
-      'Your program is paused. The balance could not cover a commission, so new sales earn creators nothing. Add funds and it goes live again.',
+      'Your program is paused. Your balance ran out, so new sales earn creators nothing. Add funds and it goes live again.',
     )
     // One Add funds on the page, and it is in the notice.
     expect(buttons('Add funds')).toHaveLength(1)
     await user.click(within(alert).getByRole('button', { name: 'Add funds' }))
     expect(within(dialog()).getByLabelText('Amount')).toBeInTheDocument()
     expect(within(alert).queryByRole('button', { name: 'Change card' })).not.toBeInTheDocument()
+  })
+
+  it('says what is owed and that the saved card is being charged for it', async () => {
+    signedInAs('owner')
+    await openBalance(
+      balanceState({
+        account: account({
+          available_minor: 1000,
+          owed: { count: 2, amount_minor: 5280, since: '2026-11-25T21:17:20.047055+00:00' },
+        }),
+      }),
+    )
+    const alert = attention() as HTMLElement
+    expect(alert).toHaveTextContent(
+      '2 commissions are waiting for funds: $52.80 with fees, since 25 Nov. We are charging your saved card for this now. See them on Sales.',
+    )
+    expect(within(alert).getByRole('link', { name: 'See them on Sales' })).toHaveAttribute(
+      'href',
+      '#sales',
+    )
+    expect(within(alert).getByRole('button', { name: 'Add funds' })).toBeInTheDocument()
+  })
+
+  it('asks for funds for what is owed when the card cannot be charged', async () => {
+    signedInAs('owner')
+    await openBalance(
+      balanceState({
+        account: account({
+          available_minor: 1000,
+          auto_topup: false,
+          owed: { count: 1, amount_minor: 3300, since: null },
+        }),
+      }),
+    )
+    expect(attention()).toHaveTextContent(
+      '1 commission is waiting for funds: $33.00 with fees. Add funds and what is owed is paid first, oldest first.',
+    )
   })
 
   it('does not blame the balance for a program paused for another reason', async () => {

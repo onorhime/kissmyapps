@@ -51,6 +51,11 @@ export interface LinkProgram {
   /** False while the links open the page without crediting the creator. */
   working: boolean
   paused_reason: PausedReason | null
+  /**
+   * True while the brand owes commissions it has not funded yet. The links keep crediting.
+   * Left out when nothing is owed, and by a database from before owed commissions.
+   */
+  funding_needed?: boolean
   /** How many custom links the creator has in this program. */
   custom_links: number
   /** The main link first, then the channels, then the custom links from the oldest. */
@@ -222,6 +227,7 @@ export function readLinkProgram(value: unknown): LinkProgram {
     paused_reason: row.working
       ? null
       : oneOf(row.paused_reason, ['program_paused', 'balance_empty'] as const),
+    ...(row.funding_needed === true ? { funding_needed: true } : {}),
     // Never fewer than the custom links that are on the page.
     custom_links: Math.max(count(row.custom_links) ?? 0, customLinks),
     links,
@@ -299,9 +305,12 @@ export function displayAddress(url: string): string {
 
 /** "Live", or in one short sentence why sales are not credited right now. */
 export function linkStatusLine(
-  program: Pick<LinkProgram, 'working' | 'paused_reason' | 'earn_from'>,
+  program: Pick<LinkProgram, 'working' | 'paused_reason' | 'earn_from' | 'funding_needed'>,
 ): string {
-  if (program.working) return 'Live'
+  if (program.working)
+    return program.funding_needed
+      ? 'Live. The brand is adding funds to pay some commissions; they show as pending until then.'
+      : 'Live'
   const what = creditedFor(program.earn_from)
   if (program.paused_reason === 'program_paused')
     return `Paused by the brand: ${what} are not credited right now.`

@@ -113,8 +113,9 @@ job that worker would be woken every minute.
   program has used its budget for the month.
 - Daily share: one creator can earn at most `platform_settings.program_reward_daily_share_bps`
   of the monthly budget in a UTC day (10% to start), never less than the largest reward.
-- Balance: a reward the balance cannot cover earns nothing and pauses the program, as a sale
-  does. The next deposit brings it back.
+- Balance: a reward the balance cannot cover is earned and owed, as a sale's commission is
+  (see "Owed commissions" in `docs/affiliate-self-serve-phase4-deploy.md`). The program stays
+  live.
 - Hold: a reward waits out the hold of the terms. An event sent late still waits a full hold,
   counted from no earlier than a day before it was judged, so the merchant can always reject it.
 - Reject: during the hold the merchant can reject a reward (fake, duplicate, own action, low

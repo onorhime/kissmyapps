@@ -160,6 +160,15 @@ describe('reading partner_program_links', () => {
 
   it('reads a creator with no program as no programs', () => {
     expect(readProgramLinks(answer({ programs: [] })).programs).toEqual([])
+    // Said only while the brand owes commissions it has not funded.
+    expect(
+      readProgramLinks(answer({ programs: [programRow({ funding_needed: true })] })).programs[0]
+        .funding_needed,
+    ).toBe(true)
+    expect(readProgramLinks(answer()).programs[0]).not.toHaveProperty('funding_needed')
+    expect(
+      readProgramLinks(answer({ programs: [programRow({ funding_needed: 'yes' })] })).programs[0],
+    ).not.toHaveProperty('funding_needed')
   })
 
   it('reads a program that has no link for a listed channel', () => {
@@ -386,6 +395,9 @@ describe('what there is to show', () => {
 
   it('says Live, or in one sentence why sales are not credited', () => {
     expect(linkStatusLine({ working: true, paused_reason: null })).toBe('Live')
+    expect(linkStatusLine({ working: true, paused_reason: null, funding_needed: true })).toBe(
+      'Live. The brand is adding funds to pay some commissions; they show as pending until then.',
+    )
     expect(linkStatusLine({ working: false, paused_reason: 'program_paused' })).toBe(
       'Paused by the brand: sales are not credited right now.',
     )

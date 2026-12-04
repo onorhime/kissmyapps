@@ -16,6 +16,11 @@ import type { PillTone } from './ui/Primitives'
 export const PAGE_SIZE = 50
 
 export type SaleStatus =
+  /**
+   * The sale earned its commission but the balance could not cover it yet: it is owed and is set
+   * aside from the next money that lands (the saved card is charged for it when there is one).
+   */
+  | 'funding_needed'
   /** Commission is set aside and still in its hold. */
   | 'pending'
   /** Past the hold: the commission is the creator's. */
@@ -114,6 +119,7 @@ const PROGRAM_STATUSES: ReadonlyArray<SalesProgram['status']> = [
   'paused',
 ]
 const SALE_STATUSES: ReadonlyArray<Exclude<SaleStatus, 'other'>> = [
+  'funding_needed',
   'pending',
   'approved',
   'returned',
@@ -296,6 +302,12 @@ export function saleStatus(
   sale: Pick<Sale, 'status' | 'reason' | 'hold_until' | 'refunded_minor'>,
 ): SaleStatusWords {
   switch (sale.status) {
+    case 'funding_needed':
+      return {
+        label: 'Funding needed',
+        tone: 'warning',
+        detail: 'Paid from your next top-up',
+      }
     case 'pending':
       // The usual case stays on one line: the day the hold ends is part of the word.
       return {
@@ -331,7 +343,10 @@ export function saleStatus(
 export function hasCommission(sale: Pick<Sale, 'status' | 'commission_minor'>): boolean {
   return (
     sale.commission_minor !== null &&
-    (sale.status === 'pending' || sale.status === 'approved' || sale.status === 'returned')
+    (sale.status === 'funding_needed' ||
+      sale.status === 'pending' ||
+      sale.status === 'approved' ||
+      sale.status === 'returned')
   )
 }
 

@@ -612,7 +612,7 @@ select pg_temp.capture('workspace_program_balance.funded', pg_temp.page('owner',
 select pg_temp.check((select d->'account' = '{"currency":"USD","available_minor":10149,"reserved_minor":1617,
       "creators_pending_minor":1470,"creators_approved_minor":2940,"fees_minor":441,"deposited_minor":15000,
       "card":{"brand":"visa","last4":"4242","exp_month":4,"exp_year":2029},
-      "auto_topup":true,"min_balance_minor":20000,"topup_amount_minor":10000,"topup_problem":null,"topup_limit":null}'
+      "auto_topup":true,"min_balance_minor":20000,"topup_amount_minor":10000,"topup_problem":null,"owed":null,"topup_limit":null}'
       and jsonb_array_length(d->'activity') = 5
       and (select array_agg(e->>'kind') = array['fee_reserved', 'commission_reserved', 'fee_reserved', 'commission_reserved', 'deposit']
           and array_agg((e->>'amount_minor')::int) = array[-147, -1470, -294, -2940, 15000]
@@ -632,7 +632,7 @@ select pg_temp.check((select array_agg(k order by k) = array['account', 'activit
       'min_deposit_minor', 'pending_topup', 'program']
     from jsonb_object_keys(pg_temp.page('owner', 'acme')) k)
   and (select array_agg(k order by k) = array['auto_topup', 'available_minor', 'card', 'creators_approved_minor',
-      'creators_pending_minor', 'currency', 'deposited_minor', 'fees_minor', 'min_balance_minor', 'reserved_minor',
+      'creators_pending_minor', 'currency', 'deposited_minor', 'fees_minor', 'min_balance_minor', 'owed', 'reserved_minor',
       'topup_amount_minor', 'topup_limit', 'topup_problem'] from jsonb_object_keys(pg_temp.page('owner', 'acme')->'account') k)
   and (select array_agg(k order by k) = array['currency', 'id', 'name', 'pause_reason', 'status']
     from jsonb_object_keys(pg_temp.page('owner', 'acme')->'program') k),
@@ -1160,6 +1160,92 @@ select pg_temp.check(pg_temp.fails('update public.program_balance_entries set am
   and pg_temp.fails('update public.program_balance_entries set amount_minor = 1') <> 'ok'
   and pg_temp.fails('delete from public.program_balance_entries') <> 'ok',
   'balance entries still cannot be changed or deleted');
+
+-- Commissions waiting for funds (20261204110000) -----------------------------------------------------------------
+-- Two sales of SpeakSix whose commissions the balance could not cover, so they are owed. Fixture
+-- rows written while program money is off; suites 79, 81 and 85 cover how they come about.
+select pg_temp.money(false);
+insert into qa values ('sale_owed_old', gen_random_uuid()::text), ('sale_owed_new', gen_random_uuid()::text),
+  ('commission_owed_old', gen_random_uuid()::text), ('commission_owed_new', gen_random_uuid()::text);
+insert into public.program_sales(id, program_id, connection_id, account_id, payment_intent_id, amount_minor, currency, paid_at)
+select pg_temp.q(s.k), (pg_temp.program('acme')).id, c.id, c.account_id, s.intent, s.amount, 'USD', now() - s.age
+from (values ('sale_owed_old', 'pi_SaleOwedOld', 10000, interval '9 days'), ('sale_owed_new', 'pi_SaleOwedNew', 6000, interval '1 day'))
+  s(k, intent, amount, age), public.merchant_connections c where c.account_id = 'acct_SpeakSix';
+insert into public.program_commissions(id, sale_id, program_id, member_id, affiliate_id, terms_version, status, owed_since,
+  currency, basis_minor, commission_type, commission_rate_bps, fee_bps, earned_minor, amount_minor, fee_earned_minor, fee_minor,
+  hold_until)
+select pg_temp.q(c.k), pg_temp.q(c.sale), m.program_id, m.id, m.affiliate_id, m.terms_version, 'owed', now() - c.age,
+  'USD', c.basis, 'percent', 3000, 1000, c.amount, c.amount, c.fee, c.fee, now() - c.age + interval '30 days'
+from (values ('commission_owed_old', 'sale_owed_old', 10000, 3000, 300, interval '9 days'),
+    ('commission_owed_new', 'sale_owed_new', 6000, 1800, 180, interval '1 day')) c(k, sale, basis, amount, fee, age),
+  public.affiliate_program_members m
+where m.affiliate_id = pg_temp.q('creator_ada') and m.program_id = (pg_temp.program('acme')).id;
+-- 10.00 is left, the card is in good standing, the charges of the sections above are days old,
+-- and the merchant has paused the program.
+select kma_internal.program_balance_post((pg_temp.account('acme')).id, 'adjustment',
+  1000 - (pg_temp.account('acme')).available_minor, null, null, 'Fixture');
+update public.program_balance_accounts set topup_failures = 0, topup_retry_at = null, topup_failure_code = null
+  where id = (pg_temp.account('acme')).id;
+update public.program_topups set created_at = created_at - interval '2 days', settled_at = settled_at - interval '2 days'
+  where account_id = (pg_temp.account('acme')).id;
+select pg_temp.money(true);
+select pg_temp.set_status('owner', 'acme', 'paused');
+select pg_temp.call('owner', pg_temp.settings_sql('acme', '{"auto_topup":false,"min_balance_minor":5000,"topup_amount_minor":2000}'));
+
+select pg_temp.check((select d->'account' @> '{"available_minor":1000,"owed":{"count":2,"amount_minor":5280}}'
+      and (d->'account'->'owed'->>'since')::timestamptz = (select c.owed_since from public.program_commissions c
+        where c.id = pg_temp.q('commission_owed_old'))
+      and d->'program' @> '{"status":"paused","pause_reason":"merchant"}'
+    from pg_temp.page('owner', 'acme') d),
+  'the Balance page shows what is owed: how many commissions, what they need with their fees, and since when');
+select pg_temp.check((select e @> '[{"label":"Commission waiting for funds for more than 7 days","reference":"pi_SaleOwedOld"}]'
+      and not e::text like '%pi_SaleOwedNew%'
+    from (select pg_temp.call('owner', format('select public.program_reconciliation_page(%L, %L, null, null, null)',
+      pg_temp.q('acme'), 'exceptions'))->'rows' as e) x),
+  'a commission owed for more than 7 days is listed under exceptions; a newer one is not');
+update kma_internal.program_balance_schedule set last_dispatch_at = clock_timestamp() where singleton;
+select pg_temp.check(kma_internal.tick_program_balance_schedule() = '{"status":"idle"}'::jsonb
+    and pg_temp.claim('t_never') = '{"topups":[]}',
+  'without automatic top-up, owed commissions the balance cannot pay wait for the next deposit');
+select pg_temp.call('owner', pg_temp.settings_sql('acme', '{"auto_topup":true}'));
+select pg_temp.check(pg_temp.fails('select kma_internal.tick_program_balance_schedule()') like '%HTTP disabled%',
+  'with a saved card, owed commissions make the schedule call the worker at once, though the program is paused');
+select pg_temp.check((select r->'topups'->0 @> jsonb_build_object('account_id', (pg_temp.account('acme')).id, 'amount_minor', 9280)
+      and jsonb_array_length(r->'topups') = 1
+    from (select pg_temp.claim('t_owed1') as r) x),
+  'the card is charged at once for what is owed beyond the balance, plus the minimum balance: 52.80 - 10.00 + 50.00');
+-- The charge is declined.
+create temporary table owed_failed as select pg_temp.svc('settle_program_topup', jsonb_build_object('topup_id', pg_temp.q('t_owed1'),
+  'outcome', 'failed', 'payment_intent_id', 'pi_Owed1', 'failure_code', 'card_declined')) as answer;
+select pg_temp.check((select answer @> '{"status":"failed","topup_failures":1,"commissions_funded":0}' from owed_failed)
+  and (select n.label = 'Automatic top-up failed · 2 commissions are waiting for funds' and n.action = 'balance'
+      and n.workspace_id = pg_temp.q('acme')
+    from kma_internal.program_notices n where n.reference = pg_temp.q('t_owed1'))
+  and (select count(*) = 2 from public.program_commissions c where c.program_id = (pg_temp.program('acme')).id and c.status = 'owed'),
+  'a declined charge tells the merchant how many commissions are waiting, and they stay owed');
+-- A day later the card is charged again, and the payment lands.
+update public.program_balance_accounts set topup_retry_at = clock_timestamp() - interval '1 second'
+  where id = (pg_temp.account('acme')).id;
+select pg_temp.check(pg_temp.claim('t_owed2')->'topups'->0 @> '{"amount_minor":9280}', 'the next try asks for the same amount');
+create temporary table owed_paid as
+  select pg_temp.svc('settle_program_topup', pg_temp.paid('t_owed2', 'pi_Owed2', (pg_temp.account('acme')).stripe_customer_id)) as answer;
+select pg_temp.check((select answer @> '{"status":"succeeded","changed":true,"available_minor":5000,"commissions_funded":2,
+      "program_resumed":false}' from owed_paid)
+  and (select array_agg(c.status order by c.owed_since) = array['held', 'held'] and bool_and(c.owed_since is not null)
+    from public.program_commissions c where c.id in (pg_temp.q('commission_owed_old'), pg_temp.q('commission_owed_new')))
+  and (select coalesce(sum(e.amount_minor), 0) = -5280 from public.program_balance_entries e
+    where e.commission_id in (pg_temp.q('commission_owed_old'), pg_temp.q('commission_owed_new')))
+  and pg_temp.page('owner', 'acme')->'account' @> '{"available_minor":5000,"owed":null}'
+  and (pg_temp.program('acme')).pause_reason = 'merchant'
+  and pg_temp.claim('t_never') = '{"topups":[]}',
+  'when the payment lands, both commissions and their fees are set aside, oldest first; the merchant''s pause stays');
+select pg_temp.check((select not e::text like '%waiting for funds%'
+    from (select pg_temp.call('owner', format('select public.program_reconciliation_page(%L, %L, null, null, null)',
+      pg_temp.q('acme'), 'exceptions'))->'rows' as e) x)
+  and (select bool_and(a.available_minor = coalesce((select sum(e.amount_minor) from public.program_balance_entries e
+      where e.account_id = a.id), 0)) from public.program_balance_accounts a)
+  and public.program_balance_health()->>'ledger_mismatches' = '0',
+  'nothing is waiting any more, and the books still balance');
 
 select 'ok ' || count(*) || ' program balance assertions' from balance_assertions;
 rollback;

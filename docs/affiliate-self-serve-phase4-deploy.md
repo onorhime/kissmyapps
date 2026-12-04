@@ -3,8 +3,9 @@
 Part one is the money a program runs on. A merchant pays into a prepaid balance by card.
 Every sale a creator sent takes the creator's commission and the KissMyApps fee out of that
 balance at once and holds them. A refund inside the hold gives both back. When the hold has
-passed, the commission is the creator's. A balance that cannot cover a commission pauses
-the program, so KissMyApps never owes a creator money it has not collected.
+passed, the commission is the creator's. A commission the balance cannot cover is still
+earned: it is owed, and it is set aside from the next money that lands before anything else
+(see "Owed commissions" below). KissMyApps pays a creator only money it holds.
 
 Part one does not pay anyone. Paying creators is part two, with its own steps in
 `docs/affiliate-self-serve-phase4-payouts.md`; deploy it after this document's live checks
@@ -62,10 +63,31 @@ the owner.
   taken from the creator's later earnings in the same program and paid back to the balance
   as they arrive ("Refund recovered from the creator's later earnings"). Since
   `20261122104000_program_refund_recovery.sql`.
-- **Empty balance.** A sale whose commission and fee the balance cannot cover earns
-  nothing, and the program pauses with the reason "balance". Its links keep opening the
-  landing page without credit. A deposit or a successful automatic top-up makes it live
-  again by itself. Sales made while it was paused are not paid afterwards.
+- **Owed commissions.** Since `20261204110000_program_owed_commissions.sql` a sale (or a
+  reward) whose commission and fee the balance cannot cover is still earned: the commission
+  is `owed` (with `owed_since`), nothing is set aside, and the program stays live. The
+  program agreement says the merchant owes it. The saved card is charged at once by the
+  automatic top-up, for what is owed beyond the balance plus the minimum balance (or the
+  usual top-up amount when that is more), within the limit of five charges a day, even
+  while the merchant has paused the program. A declined charge is retried after 1, 3 and 7
+  days and puts "Automatic top-up failed · N commissions are waiting for funds" in Program
+  activity. Without a card the next deposit pays them. Money that lands (deposit, top-up,
+  or a refund inside a hold) sets owed commissions aside oldest first; a new commission
+  waits behind older owed ones. Each one keeps the hold counted from its payment, so one
+  whose hold has passed is approved on the next tick. A refund lowers what is owed and a
+  full refund ends it; an owed reward can be rejected. Merchants see "Funding needed" on
+  Sales and the total on Balance. Creators count owed commissions as pending and see each
+  as "Waiting for the brand's funds"; while anything is owed the program is left out of the
+  marketplace and its Links line says the brand is adding funds (links keep crediting). One owed for
+  more than 7 days is listed under reconciliation exceptions. An owed commission is only
+  ever in the currency the program's balance is (or will be) opened in. When the migration
+  runs, sales that earned nothing for a short balance on a program that is live become
+  owed from when they were judged; rewards and programs still paused for their balance
+  keep what they had.
+- **Paused for its balance.** A deposit taken back (refund or lost dispute) that leaves
+  the balance at zero or below still pauses the program with the reason "balance": its
+  links open the landing page without credit and sales then earn nothing. A deposit or a
+  successful automatic top-up makes it live again by itself.
 - **Publishing.** With program money on, a program cannot be sent for review or go live
   while its balance is empty. The Program page says to add funds.
 - **Deposits.** Card only, on Stripe's hosted page, on the KissMyApps platform account.

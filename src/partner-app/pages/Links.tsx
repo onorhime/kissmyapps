@@ -191,7 +191,9 @@ function ProgramLinksView({
           program.working ? <Pill tone="positive">Live</Pill> : <Pill tone="warning">Paused</Pill>
         }
       >
-        {!program.working && <p className="pa-notice">{linkStatusLine(program)}</p>}
+        {(!program.working || program.funding_needed) && (
+          <p className="pa-notice">{linkStatusLine(program)}</p>
+        )}
         <div className="pa-link-main">
           <p className="pa-link-url mc-mono">
             <span className="sr-only">Main link: </span>
