@@ -342,22 +342,22 @@ describe('what the Links page is called in the navigation', () => {
 
   it('is "Links" for a creator with program links only', async () => {
     const { gateway } = gatewayWith([programProduct])
-    const { container } = openLinks(gateway)
+    openLinks(gateway)
 
-    expect(await screen.findByRole('table', { name: 'Results by channel' })).toBeInTheDocument()
+    expect(await screen.findByRole('table', { name: 'Results by link' })).toBeInTheDocument()
     expect(linksEntry()).toHaveTextContent(/^Links$/)
     expect(linksEntry()).toHaveAttribute('aria-current', 'page')
-    expect(container.querySelector('.breadcrumb strong')).toHaveTextContent(/^Links$/)
-    expect(headings()).toEqual(['Links.'])
+    expect(headings()).toEqual(['Links'])
   })
 
-  it('is "Links & Sources" while the older product links are on the page', async () => {
+  it('is still "Links" for a creator who also has older product links', async () => {
+    // The dashboard is built on programs alone: older product links are no longer listed.
     const { gateway } = gatewayWith([olderProduct])
-    const { container } = openLinks(gateway)
+    openLinks(gateway)
 
-    expect(await screen.findByRole('table', { name: 'Results by channel' })).toBeInTheDocument()
-    await waitFor(() => expect(linksEntry()).toHaveTextContent(/^Links & Sources$/))
-    expect(container.querySelector('.breadcrumb strong')).toHaveTextContent(/^Links & Sources$/)
-    expect(headings()).toEqual(['Program links.', 'Links & Sources.'])
+    expect(await screen.findByRole('table', { name: 'Results by link' })).toBeInTheDocument()
+    expect(linksEntry()).toHaveTextContent(/^Links$/)
+    expect(screen.queryByText(/Links & Sources/)).not.toBeInTheDocument()
+    expect(headings()).toEqual(['Links'])
   })
 })
