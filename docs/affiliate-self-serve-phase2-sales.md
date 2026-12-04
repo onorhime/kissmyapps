@@ -196,7 +196,7 @@ PaymentIntent, and refund and dispute events by their Stripe object and state.
   period, not on first sight.
 - A tagged payment is matched to its click only when the click is inside the attribution
   window of the published terms, counted back from the payment (since migration
-  `20261204100000_program_tag_window.sql`; before it, tagged sales were matched whatever the
+  `20261204101000_program_tag_window.sql`; before it, tagged sales were matched whatever the
   click's age). An older click is kept on the sale (`click_id`) and credited to nobody, with
   `unmatched_reason = 'click_outside_window'`. The merchant sees those sales under exceptions
   in Program activity. The buyer's email can still match the sale to a click inside the

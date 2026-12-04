@@ -474,6 +474,15 @@ export interface Funnel extends FunnelDefinition {
   created_by: string | null
 }
 
+/**
+ * Whether creators see one of the workspace's saved funnels as their steps: the program, if
+ * the workspace has one, and the funnel it shows, if any.
+ */
+export interface CreatorStepsState {
+  program: { name: string | null; status: string } | null
+  funnel: { id: string; name: string; project_id: string } | null
+}
+
 export interface FunnelOptions {
   events: { name: string; description: string | null; last_seen: string }[]
   screens: { screen: string; users: number }[]
@@ -1204,6 +1213,10 @@ export const api = {
       p_funnel: funnel,
       p_expected: expected,
     }),
+  creatorSteps: (project: string) =>
+    rpc<CreatorStepsState>('workspace_creator_steps', { p_project: project }),
+  showCreatorSteps: (funnel: string, show: boolean) =>
+    rpc<CreatorStepsState>('workspace_show_creator_steps', { p_funnel: funnel, p_show: show }),
   funnelOptions: (project: string) =>
     rpc<FunnelOptions>('analytics_funnel_options', { p_project: project }),
   funnelReport: (
