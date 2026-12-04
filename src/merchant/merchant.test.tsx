@@ -846,6 +846,70 @@ describe('funnels', () => {
     )
   })
 
+  it('shows a saved funnel to the program’s creators with one switch', async () => {
+    signedInAs('owner')
+    fake.state.handlers.analytics_funnels = () => [saved]
+    fake.state.handlers.analytics_funnel_report = () => report()
+    let shown: string | null = null
+    const creatorSteps = () => ({
+      program: { name: 'SpeakSix', status: 'live' },
+      funnel: shown ? { id: shown, name: saved.name, project_id: 'proj-1' } : null,
+    })
+    fake.state.handlers.workspace_creator_steps = creatorSteps
+    fake.state.handlers.workspace_show_creator_steps = (args) => {
+      shown = args.p_show ? String(args.p_funnel) : null
+      return creatorSteps()
+    }
+    window.location.hash = '#p/proj-1/funnels/funnel-1'
+    const user = userEvent.setup()
+    render(<MerchantApp />)
+
+    const toggle = await screen.findByRole('switch', {
+      name: 'Show these steps to creators in SpeakSix',
+    })
+    expect(toggle).not.toBeChecked()
+    expect(
+      screen.getByText(/They read: Visited \/pricing → Signup started → Purchase\./),
+    ).toBeInTheDocument()
+    await user.click(toggle)
+    await waitFor(() => expect(toggle).toBeChecked())
+    expect(
+      fake.state.calls.find((call) => call.name === 'workspace_show_creator_steps')?.args,
+    ).toEqual({ p_funnel: 'funnel-1', p_show: true })
+    expect(
+      await screen.findByText('Creators now see “Pricing to purchase” as their steps'),
+    ).toBeInTheDocument()
+  })
+
+  it('offers a program first, and lets only admins change what creators see', async () => {
+    signedInAs('analyst')
+    fake.state.handlers.analytics_funnels = () => [saved]
+    fake.state.handlers.analytics_funnel_report = () => report()
+    fake.state.handlers.workspace_creator_steps = () => ({
+      program: { name: 'SpeakSix', status: 'live' },
+      funnel: { id: 'funnel-9', name: 'Trial', project_id: 'proj-1' },
+    })
+    window.location.hash = '#p/proj-1/funnels/funnel-1'
+    const view = render(<MerchantApp />)
+    const toggle = await screen.findByRole('switch', {
+      name: 'Show these steps to creators in SpeakSix',
+    })
+    expect(toggle).toBeDisabled()
+    expect(screen.getByText('Admins and the owner can change it.')).toBeInTheDocument()
+    expect(
+      screen.getByText('Creators see “Trial” now. Turning this on shows this funnel instead.'),
+    ).toBeInTheDocument()
+    view.unmount()
+
+    fake.state.handlers.workspace_creator_steps = () => ({ program: null, funnel: null })
+    render(<MerchantApp />)
+    expect(await screen.findByRole('link', { name: 'Set up a program' })).toHaveAttribute(
+      'href',
+      '#program',
+    )
+    expect(screen.queryByRole('switch')).toBeNull()
+  })
+
   it('offers the first funnel where the list will be', async () => {
     signedInAs('analyst')
     fake.state.handlers.analytics_funnels = () => []

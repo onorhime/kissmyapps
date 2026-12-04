@@ -1,5 +1,5 @@
 import { useReportPeriod } from '../ui/useReportPeriod'
-import { JourneyRequests } from '../../features/program-activity/JourneyRequests'
+import { CreatorSteps } from './CreatorSteps'
 import { ReportRange } from '../ui/ReportRange'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowLeft, ArrowUp, ListFilter, Plus, Trash2, X } from 'lucide-react'
@@ -31,7 +31,7 @@ import { groupLabel, groupNouns, groupOptions } from '../groups'
 import type { GroupBy } from '../groups'
 import { rangeOptions, rangePhrase } from '../ranges'
 import { href, navigate } from '../routes'
-import { useStore } from '../store'
+import { canDo, useStore } from '../store'
 import { LineChart } from '../ui/Charts'
 import { seriesColors } from '../ui/chart-utils'
 import {
@@ -1358,10 +1358,7 @@ export function FunnelScreen({ project, funnelId }: { project: Project; funnelId
         }
       />
       {saved && !editing && (
-        <JourneyRequests
-          source={saved.id}
-          canRequest={workspace?.role === 'owner' || workspace?.role === 'admin'}
-        />
+        <CreatorSteps project={project} funnel={saved} canEdit={canDo(workspace?.role, 'admin')} />
       )}
       <Dialog
         open={confirmDelete}

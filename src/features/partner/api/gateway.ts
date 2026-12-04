@@ -29,6 +29,8 @@ import { readProgramEarnings } from '../earnings/earnings'
 import type { ProgramEarnings } from '../earnings/earnings'
 import { readProgramPerformance } from '../performance/performance'
 import type { PerformanceQuery, ProgramPerformance } from '../performance/performance'
+import { readProgramSteps } from '../performance/steps'
+import type { ProgramSteps, ProgramStepsQuery } from '../performance/steps'
 import { linkError, linkFailure, readLinkProgram, readProgramLinks } from '../links/links'
 import type {
   LinkProgram,
@@ -172,6 +174,8 @@ export interface PartnerDataGateway {
   getProgramPerformance?: (
     query: PerformanceQuery,
   ) => Promise<PartnerDataResult<ProgramPerformance | null>>
+  /** Optional: the steps a brand shows its creators may be absent in older deployments. */
+  getProgramSteps?: (query: ProgramStepsQuery) => Promise<PartnerDataResult<ProgramSteps | null>>
   /** Optional: program links may be absent in older deployments. */
   getProgramLinks?: () => Promise<ProgramLinksResult<ProgramLinks | null>>
   /** Adding and removing a custom link answer with the program as it is afterwards. */
@@ -905,6 +909,24 @@ export function createPartnerDataGateway(
         try {
           const performance = readProgramPerformance(response.data)
           return dataResult(performance, performance.program ? 'ready' : 'empty')
+        } catch {
+          return invalidResponse(() => null)
+        }
+      } catch {
+        return thrownFailure(() => null)
+      }
+    },
+
+    async getProgramSteps(query) {
+      if (!client) return noClientSingle<ProgramSteps>()
+      try {
+        const response = await client.rpc(PARTNER_RPCS.programSteps, {
+          p_input: { slug: query.slug, days: query.days },
+        })
+        if (response.error) return backendFailure(response.error, response.status, () => null)
+        try {
+          const steps = readProgramSteps(response.data)
+          return dataResult(steps, steps.funnel ? 'ready' : 'empty')
         } catch {
           return invalidResponse(() => null)
         }
