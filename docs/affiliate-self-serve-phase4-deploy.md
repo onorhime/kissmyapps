@@ -76,7 +76,9 @@ the owner.
   waits behind older owed ones. Each one keeps the hold counted from its payment, so one
   whose hold has passed is approved on the next tick. A refund lowers what is owed and a
   full refund ends it; an owed reward can be rejected. Merchants see "Funding needed" on
-  Sales and the total on Balance; creators see owed commissions as pending. One owed for
+  Sales and the total on Balance. Creators count owed commissions as pending and see each
+  as "Waiting for the brand's funds"; while anything is owed the program is left out of the
+  marketplace and its Links line says the brand is adding funds (links keep crediting). One owed for
   more than 7 days is listed under reconciliation exceptions. An owed commission is only
   ever in the currency the program's balance is (or will be) opened in. When the migration
   runs, sales that earned nothing for a short balance on a program that is live become

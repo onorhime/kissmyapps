@@ -516,7 +516,10 @@ function CommissionDetails({
     commission.hold_until
       ? {
           when: commission.hold_until,
-          what: holdOver || commission.status !== 'held' ? 'Hold ended' : 'Hold ends',
+          what:
+            holdOver || (commission.status !== 'held' && commission.status !== 'owed')
+              ? 'Hold ended'
+              : 'Hold ends',
         }
       : null,
     commission.approved_at ? { when: commission.approved_at, what: 'Approved' } : null,

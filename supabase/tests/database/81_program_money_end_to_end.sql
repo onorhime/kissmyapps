@@ -322,21 +322,25 @@ select pg_temp.check(
   'a sale the balance cannot cover is still earned: 99.00 is owed, nothing is taken, and the program stays live');
 select pg_temp.check(
   (select c->>'click_id' is not null from pg_temp.click() c)
-  and (select (m->'memberships'->0->'link'->>'working')::boolean
+  and (select (m->'memberships'->0->'link'->>'working')::boolean and m->'programs' = '[]'::jsonb
     from pg_temp.call('creator', 'select public.partner_marketplace()') m)
+  and (select l->'programs'->0 @> '{"working":true,"paused_reason":null,"funding_needed":true}'
+    from pg_temp.call('creator', 'select public.partner_program_links()') l)
   and (select e->'programs'->0 @> '{"pending_minor":9000,"approved_minor":1470,"sales":2}'
-      and exists (select 1 from jsonb_array_elements(e->'recent') r where r @> '{"status":"held","amount_minor":9000}')
-      and not e::text like '%owed%'
+      and exists (select 1 from jsonb_array_elements(e->'recent') r where r @> '{"status":"owed","amount_minor":9000}')
     from pg_temp.earnings() e),
-  'the link keeps crediting, and the creator sees the 90.00 as pending, on hold like any other');
+  'the link keeps crediting and the creator is told the brand is adding funds; the 90.00 counts as pending, '
+    || 'waiting for funds; the program is out of the marketplace meanwhile');
 
 -- The next deposit pays what is owed first ---------------------------------------------------------
 select pg_temp.check(
   (select d @> '{"status":"succeeded","amount_minor":20000,"commissions_funded":1}' from pg_temp.deposit('again', 20000) d)
   and (select c.status = 'held' from pg_temp.commission('large') c)
   and (select b->'account' @> '{"available_minor":18483,"reserved_minor":9900,"deposited_minor":30000,"owed":null}'
-    from pg_temp.balance() b),
-  'adding funds sets the owed commission and its fee aside before anything else');
+    from pg_temp.balance() b)
+  and (select jsonb_array_length(m->'programs') = 1 from pg_temp.call('creator', 'select public.partner_marketplace()') m)
+  and (select not l->'programs'->0 ? 'funding_needed' from pg_temp.call('creator', 'select public.partner_program_links()') l),
+  'adding funds sets the owed commission and its fee aside before anything else, and the program is listed again');
 select pg_temp.refund('large', 30000);
 select pg_temp.check(
   (select c.status = 'reversed' from pg_temp.commission('large') c)

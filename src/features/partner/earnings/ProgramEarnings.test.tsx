@@ -249,11 +249,22 @@ describe('the words for earnings', () => {
     expect(earningsOfProgram(null, { id: 'prog-1', slug: 'speaksix' })).toBeNull()
   })
 
+  it('keeps a commission the brand owes in the list', () => {
+    const owed = { ...answer.recent[0], status: 'owed' }
+    expect(earnings({ ...answer, recent: [owed] }).recent).toEqual([
+      expect.objectContaining({ id: owed.id, status: 'owed' }),
+    ])
+  })
+
   it('says where a commission stands', () => {
     const [held, approved, reversed] = earnings().recent
     expect(commissionStatusLine(held, NOW)).toBe('Pending until 14 Dec')
     expect(commissionStatusLine(approved, NOW)).toBe('Approved')
     expect(commissionStatusLine(reversed, NOW)).toBe('Returned to the brand after a refund')
+    // Earned while the brand's balance was short: pending, waiting for the brand to add funds.
+    expect(
+      commissionStatusLine({ status: 'owed', hold_until: '2026-12-14T12:00:00+00:00' }, NOW),
+    ).toBe('Waiting for the brand’s funds')
     // Past its hold and not approved yet, or with no hold date: no date is promised.
     expect(
       commissionStatusLine({ status: 'held', hold_until: '2026-11-01T12:00:00+00:00' }, NOW),

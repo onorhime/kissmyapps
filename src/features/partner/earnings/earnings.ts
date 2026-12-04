@@ -9,7 +9,11 @@ import type { PartnerDataError, PartnerDataResult } from '../api/types'
  */
 
 /** Commission that is set aside (held), the creator's (approved), or given back (reversed). */
-export type CommissionStatus = 'held' | 'approved' | 'reversed'
+/**
+ * owed: earned, but the brand's balance could not cover it yet; it is held once the brand adds
+ * funds. held: in its hold. approved: the creator's. reversed: returned to the brand.
+ */
+export type CommissionStatus = 'owed' | 'held' | 'approved' | 'reversed'
 
 export interface ProgramEarningsRow {
   program_id: string
@@ -152,7 +156,7 @@ function readProgramRow(value: unknown): ProgramEarningsRow {
  */
 function readCommission(value: unknown): RecentCommission | null {
   const row = record(value)
-  const status = oneOf(row?.status, ['held', 'approved', 'reversed'] as const)
+  const status = oneOf(row?.status, ['owed', 'held', 'approved', 'reversed'] as const)
   const named = row?.kind !== undefined && row?.kind !== null
   const kind = named ? oneOf(row.kind, ['sale', 'reward'] as const) : 'sale'
   if (!row || !status || !kind) return null
@@ -375,6 +379,8 @@ export function commissionStatusLine(
   now: Date = new Date(),
 ): string {
   if (commission.status === 'approved') return 'Approved'
+  // Earned, and counted as pending: the brand has to add funds before it is set aside.
+  if (commission.status === 'owed') return 'Waiting for the brand’s funds'
   // A reward has no payment to refund: the brand turned it down during the hold.
   if (commission.status === 'reversed')
     return commission.kind === 'reward'

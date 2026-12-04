@@ -17,7 +17,9 @@
 --     creator is judged again. An owed reward can be rejected.
 --   * Commissions owed for more than 7 days are listed under exceptions.
 --   * The merchant sees owed commissions as "funding needed" on the sales list and their total
---     on the Balance page; creators see them as pending.
+--     on the Balance page. Creators count them as pending and see each one as waiting for the
+--     brand's funds; the program is left out of the marketplace meanwhile, and its line on a
+--     creator's Links page says funding_needed (its links keep crediting).
 -- Commissions that earned nothing for a short balance before this change, on a program that is
 -- live now, become owed (from when they were judged).
 begin;
@@ -1599,10 +1601,9 @@ begin
           'kind', q.kind, 'reward_label', q.reward_label)
         order by q.place)
       from (
-        -- A reward has no payment: it is placed by when its event happened. A creator sees a
-        -- commission owed by the merchant as on hold, like any other.
-        select x.id, x.program_id, p.name as program_name,
-          case when x.status = 'owed' then 'held' else x.status end as status, x.amount_minor, x.earned_minor, x.currency,
+        -- A reward has no payment: it is placed by when its event happened. A commission the
+        -- brand owes keeps its status, so the creator sees it is waiting for the brand's funds.
+        select x.id, x.program_id, p.name as program_name, x.status, x.amount_minor, x.earned_minor, x.currency,
           s.amount_minor as sale_amount_minor, coalesce(s.paid_at, w.occurred_at) as paid_at, x.hold_until, x.approved_at,
           case when x.award_id is null then 'sale' else 'reward' end as kind, w.reward_label,
           row_number() over (order by coalesce(s.paid_at, w.occurred_at) desc, x.created_at desc, x.id) as place
@@ -1976,6 +1977,62 @@ begin
       'topup_limit', case when a.auto_topup and v_resumes is not null then jsonb_build_object(
         'per_day', kma_internal.program_topup_day_limit(), 'resumes_at', v_resumes) end),
     'activity', v_activity, 'pending_topup', v_pending);
+end $$;
+
+-- Creators while a brand owes commissions --------------------------------------------------------
+
+-- The definition from 20261115101000_program_join.sql: a program that owes commissions it has not funded
+-- is left out of the marketplace until it has, so no new creator joins a program that is behind.
+create or replace function kma_internal.program_marketplace() returns table (program public.affiliate_programs, place bigint)
+language sql stable set search_path = '' as $$
+  select p, row_number() over (order by p.first_published_at desc, p.id)
+  from public.affiliate_programs p
+  where p.status = 'live' and p.marketplace_listed
+    and not exists (select 1 from public.program_commissions x where x.program_id = p.id and x.status = 'owed')
+  order by p.first_published_at desc, p.id
+  limit 200
+$$;
+
+-- The definition from 20261121101000_program_checkout_promo.sql: the program's line on a creator's Links page
+-- says funding_needed while the brand owes commissions; its links keep crediting.
+create or replace function kma_internal.program_links_json(p public.affiliate_programs, p_affiliate uuid) returns jsonb
+language plpgsql stable set search_path = '' as $$
+declare
+  v_zone text := kma_internal.program_link_timezone(p_affiliate);
+  v_today date := (now() at time zone v_zone)::date;
+  v_from timestamptz := (v_today - 29)::timestamp at time zone v_zone;
+  v_to timestamptz := (v_today + 1)::timestamp at time zone v_zone;
+  v_working boolean;
+begin
+  v_working := kma_internal.program_links_live(p) and exists (
+    select 1 from public.affiliate_program_members m
+    join public.affiliate_links l on l.id = m.main_link_id and l.status = 'active'
+    where m.program_id = p.id and m.affiliate_id = p_affiliate and m.status = 'active');
+  return (
+    select jsonb_build_object(
+      'program_id', p.id, 'slug', p.slug, 'name', p.name, 'currency', kma_internal.program_link_currency(p),
+      'earn_from', kma_internal.program_link_earn_from(p),
+      'working', v_working,
+      'paused_reason', case when v_working then null
+        when p.status = 'paused' and p.pause_reason = 'balance_empty' then 'balance_empty'
+        else 'program_paused' end,
+      'promo_code', (select kma_internal.program_promo_code_json(p.id, m.id) from public.affiliate_program_members m
+        where m.program_id = p.id and m.affiliate_id = p_affiliate),
+      'custom_links', count(*) filter (where r.kind = 'custom'),
+      'links', coalesce(jsonb_agg(jsonb_build_object(
+          'link_id', r.link_id, 'kind', r.kind, 'channel', r.channel, 'name', r.name, 'url', r.url,
+          'created_at', r.created_at,
+          'clicks', coalesce(t.clicks, 0), 'sales', coalesce(t.sales, 0), 'events', coalesce(t.events, 0),
+          'earnings_minor', coalesce(t.earnings_minor, 0),
+          'removable', r.kind = 'custom'
+            and not exists (select 1 from public.clicks k where k.affiliate_link_id = r.link_id))
+        order by r.place), '[]'::jsonb))
+    from kma_internal.program_link_rows(p.id, p_affiliate) r
+    left join kma_internal.program_link_stats(p.id, p_affiliate, v_from, v_to) t on t.link_id = r.link_id
+    where r.status <> 'archived')
+    -- Said only while the brand owes commissions it has not funded yet.
+    || case when exists (select 1 from public.program_commissions x where x.program_id = p.id and x.status = 'owed')
+      then '{"funding_needed":true}'::jsonb else '{}'::jsonb end;
 end $$;
 
 -- Commissions that earned nothing for a short balance before this change --------------------
