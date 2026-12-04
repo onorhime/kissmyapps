@@ -77,6 +77,7 @@ const suites = [
   ['97_program_creator_steps.sql', /^ok \d+ program creator steps assertions$/m],
   ['98_program_tag_window.sql', /^ok \d+ program tag window assertions$/m],
   ['99_program_enrollment.sql', /^ok \d+ program enrollment assertions$/m],
+  ['100_program_content_pages.sql', /^ok \d+ program pages assertions$/m],
 ]
 
 const bin = postgresBin()

@@ -294,6 +294,21 @@ export function validateFunnelEvent(
   );
 }
 
+/**
+ * The page a readable link asks for (?content=<key>), or null. A malformed key is ignored,
+ * so the link still opens the landing page.
+ */
+export function contentKeyFromSearch(search: URLSearchParams): string | null {
+  const value = search.get("content");
+  if (
+    value === null || value.length > 48 ||
+    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)
+  ) {
+    return null;
+  }
+  return value;
+}
+
 export function parseTrackingRoute(pathname: string): TrackingRoute {
   const path = pathname.startsWith("/tracking-redirect/")
     ? pathname.slice("/tracking-redirect".length)

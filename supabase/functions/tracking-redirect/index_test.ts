@@ -266,3 +266,124 @@ Deno.test("a recorded click still starts a session and carries its click id; a c
     },
   );
 });
+
+Deno.test("a readable link with ?content asks for that page; a malformed key or a legacy link does not", async () => {
+  const { handleTrackingRedirect } = await import("./index.ts");
+  await withClickAnswer({
+    click_id: "e".repeat(48),
+    destination_url: "https://learn.lingo-app.io/lessons/ordering-coffee",
+    is_bot: false,
+  }, async (calls) => {
+    const response = await handleTrackingRedirect(
+      new Request(
+        "https://go.kissmyapps.dev/lingo/ada-okafor/tiktok?content=ordering-coffee",
+      ),
+    );
+    assertEquals(response.status, 302);
+    assertEquals(
+      response.headers.get("location"),
+      `https://learn.lingo-app.io/lessons/ordering-coffee?kma_click=${
+        "e".repeat(48)
+      }`,
+    );
+    assertEquals(
+      calls[0].url.endsWith("/rpc/register_program_page_click"),
+      true,
+    );
+    assertEquals(calls[0].body.p_path, "/lingo/ada-okafor/tiktok");
+    assertEquals(calls[0].body.p_page, "ordering-coffee");
+    assertEquals(typeof calls[0].body.p_context, "object");
+
+    for (
+      const path of [
+        "/lingo/ada-okafor?content=Ordering%20Coffee",
+        "/lingo/ada-okafor?content=" + "a".repeat(49),
+        "/lingo/ada-okafor?content=",
+      ]
+    ) {
+      await handleTrackingRedirect(
+        new Request(`https://go.kissmyapps.dev${path}`),
+      );
+    }
+    await handleTrackingRedirect(
+      new Request(
+        "https://go.kissmyapps.dev/r/ada-okafor/abcdefghijklmnop?content=ordering-coffee",
+      ),
+    );
+    assertEquals(
+      calls.slice(1).map((call) => call.url.split("/rpc/")[1]),
+      [
+        "register_short_tracking_click",
+        "register_short_tracking_click",
+        "register_short_tracking_click",
+        "register_tracking_click",
+      ],
+    );
+  });
+});
+
+Deno.test("a page link against a database without pages opens the landing page as before", async () => {
+  const { handleTrackingRedirect } = await import("./index.ts");
+  const names = [
+    "SUPABASE_URL",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "TRACKING_HASH_SECRET",
+  ];
+  const previous = names.map((name) => Deno.env.get(name));
+  const oldFetch = globalThis.fetch;
+  const called: string[] = [];
+  try {
+    Deno.env.set("SUPABASE_URL", "https://pages-test.supabase.invalid");
+    Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "synthetic-service-role-key");
+    Deno.env.set(
+      "TRACKING_HASH_SECRET",
+      "synthetic-tracking-hash-secret-for-tests-only",
+    );
+    globalThis.fetch = (input) => {
+      const name = String(input).split("/rpc/")[1];
+      called.push(name);
+      if (name === "register_program_page_click") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              code: "PGRST202",
+              message: "Could not find the function",
+            }),
+            { status: 404, headers: { "Content-Type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([{
+            click_id: "f".repeat(48),
+            destination_url: "https://lingo-app.io/start",
+            is_bot: false,
+          }]),
+          { headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    };
+    const response = await handleTrackingRedirect(
+      new Request(
+        "https://go.kissmyapps.dev/lingo/ada-okafor?content=lesson-1",
+      ),
+    );
+    assertEquals(response.status, 302);
+    assertEquals(
+      response.headers.get("location"),
+      `https://lingo-app.io/start?kma_click=${"f".repeat(48)}`,
+    );
+    assertEquals(called, [
+      "register_program_page_click",
+      "register_short_tracking_click",
+    ]);
+  } finally {
+    globalThis.fetch = oldFetch;
+    names.forEach((name, index) =>
+      previous[index] === undefined
+        ? Deno.env.delete(name)
+        : Deno.env.set(name, previous[index]!)
+    );
+  }
+});
