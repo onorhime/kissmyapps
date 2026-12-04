@@ -31,6 +31,8 @@ import { readProgramPerformance } from '../performance/performance'
 import type { PerformanceQuery, ProgramPerformance } from '../performance/performance'
 import { readProgramSteps } from '../performance/steps'
 import type { ProgramSteps, ProgramStepsQuery } from '../performance/steps'
+import { readProgramEnrollments } from '../links/enrollment'
+import type { ProgramEnrollment } from '../links/enrollment'
 import { linkError, linkFailure, readLinkProgram, readProgramLinks } from '../links/links'
 import type {
   LinkProgram,
@@ -176,6 +178,8 @@ export interface PartnerDataGateway {
   ) => Promise<PartnerDataResult<ProgramPerformance | null>>
   /** Optional: the steps a brand shows its creators may be absent in older deployments. */
   getProgramSteps?: (query: ProgramStepsQuery) => Promise<PartnerDataResult<ProgramSteps | null>>
+  /** Optional: enrollment notices may be absent in older deployments. */
+  getProgramEnrollments?: () => Promise<PartnerDataResult<ProgramEnrollment[] | null>>
   /** Optional: program links may be absent in older deployments. */
   getProgramLinks?: () => Promise<ProgramLinksResult<ProgramLinks | null>>
   /** Adding and removing a custom link answer with the program as it is afterwards. */
@@ -927,6 +931,22 @@ export function createPartnerDataGateway(
         try {
           const steps = readProgramSteps(response.data)
           return dataResult(steps, steps.funnel ? 'ready' : 'empty')
+        } catch {
+          return invalidResponse(() => null)
+        }
+      } catch {
+        return thrownFailure(() => null)
+      }
+    },
+
+    async getProgramEnrollments() {
+      if (!client) return noClientSingle<ProgramEnrollment[]>()
+      try {
+        const response = await client.rpc(PARTNER_RPCS.programEnrollments)
+        if (response.error) return backendFailure(response.error, response.status, () => null)
+        try {
+          const enrollments = readProgramEnrollments(response.data)
+          return dataResult(enrollments, enrollments.length > 0 ? 'ready' : 'empty')
         } catch {
           return invalidResponse(() => null)
         }

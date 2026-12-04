@@ -362,6 +362,40 @@ describe('the partner pages', () => {
     expect(await screen.findByText('TikTok link copied')).toBeInTheDocument()
   })
 
+  it('shows what the brand says about enrollment beside the link and in the marketplace', async () => {
+    const supplied = gateway({
+      getProgramEnrollments: async () =>
+        result([
+          {
+            program_id: 'prog-1',
+            slug: 'speaksix',
+            status: 'waitlist' as const,
+            next_start_on: '2027-01-11',
+          },
+        ]),
+    }).gateway
+    const user = userEvent.setup()
+    const view = open('#links', supplied)
+
+    await screen.findByRole('heading', { name: 'Your DramaPal link' })
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Program' }), 'SpeakSix')
+    const panel = (await screen.findByRole('heading', { name: 'Your SpeakSix link' })).closest(
+      'section',
+    )!
+    expect(await within(panel).findByText('Waitlist open')).toBeInTheDocument()
+    expect(within(panel).getByText('Next start: Monday 11 January 2027')).toBeInTheDocument()
+    expect(
+      within(panel).getByText('People who click can join the waitlist for a later start.'),
+    ).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: /Copy waitlist link/ })).toBeInTheDocument()
+    view.unmount()
+
+    open('#marketplace', supplied)
+    expect(
+      await screen.findByText('Waitlist open · next start Monday 11 January 2027'),
+    ).toBeInTheDocument()
+  })
+
   it('pools money from all programs on Earnings and explains a sale', async () => {
     const user = userEvent.setup()
     open('#earnings')

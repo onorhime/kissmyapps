@@ -766,3 +766,23 @@ label.pa-chip:has(input:focus-visible) {
   margin: 12px 0 0;
   max-width: 72ch;
 }
+
+/* Enrollment: what the brand says about places in its next start, above the link. */
+.pa-enrollment {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--mc-rule);
+  border-radius: 10px;
+  background: var(--mc-well);
+}
+.pa-enrollment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.pa-enrollment p {
+  margin: 0;
+}
