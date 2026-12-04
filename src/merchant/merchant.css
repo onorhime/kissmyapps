@@ -8030,3 +8030,16 @@ ul.mc-panel.mc-crt-list > li:first-child {
 .mc-creator-steps .mc-switch {
   margin-top: 2px;
 }
+
+/* Enrollment on the Program page: a fieldset that looks like the other field columns. */
+.mc-prog-enrollment {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.mc-prog-enrollment .mc-segmented {
+  justify-self: start;
+}
+.mc-prog-enrollment .mc-field {
+  max-width: 240px;
+}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Context, Project, Role } from './api'
@@ -2158,6 +2158,120 @@ describe('program page', () => {
       expect(
         await within(track()).findByText('Waiting for your first payment.'),
       ).toBeInTheDocument()
+    })
+  })
+
+  describe('enrollment notice', () => {
+    const enrollmentPanel = () =>
+      screen.getByRole('heading', { name: 'Enrollment', level: 2 }).closest('section')!
+
+    it('stays hidden until there is a program, and on a database without notices', async () => {
+      signedInAs('owner')
+      await openProgram(programState(null))
+      expect(sent('enrollment')).toEqual([])
+      expect(
+        screen.queryByRole('heading', { name: 'Enrollment', level: 2 }),
+      ).not.toBeInTheDocument()
+      cleanup()
+
+      answers({ workspace_program_enrollment: refuse(null, 'PGRST202') })
+      await openProgram(programState(live()))
+      await waitFor(() => expect(sent('enrollment')).toEqual([{ p_workspace_id: 'ws-1' }]))
+      expect(
+        screen.queryByRole('heading', { name: 'Enrollment', level: 2 }),
+      ).not.toBeInTheDocument()
+    })
+
+    it('saves a waitlist with the next start date, and turns it off again', async () => {
+      signedInAs('owner')
+      let saved: unknown = null
+      answers({
+        workspace_program_enrollment: () => ({
+          program: true,
+          can_manage: true,
+          enrollment: saved,
+        }),
+        workspace_program_set_enrollment: (args: Args) => {
+          const input = args.p_input as { status: string | null; next_start_on: string | null }
+          saved = input.status ? { ...input, updated_at: '2026-12-04T21:00:00Z' } : null
+          return { program: true, can_manage: true, enrollment: saved }
+        },
+      })
+      const user = await openProgram(programState(live()))
+      const panel = await waitFor(enrollmentPanel)
+      const save = within(panel).getByRole('button', { name: 'Save enrollment' })
+      expect(save).toBeDisabled()
+      expect(within(panel).queryByLabelText(/Next start date/)).not.toBeInTheDocument()
+
+      await user.click(within(panel).getByRole('button', { name: 'Waitlist' }))
+      fireEvent.change(within(panel).getByLabelText(/Next start date/), {
+        target: { value: '2027-01-11' },
+      })
+      await user.click(save)
+
+      await waitFor(() =>
+        expect(sent('set_enrollment')).toEqual([
+          {
+            p_workspace_id: 'ws-1',
+            p_input: { status: 'waitlist', next_start_on: '2027-01-11' },
+          },
+        ]),
+      )
+      expect(await screen.findByText('Creators now see that the waitlist is open')).toBeVisible()
+      expect(within(panel).getByRole('button', { name: 'Waitlist' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      expect(within(panel).getByLabelText(/Next start date/)).toHaveValue('2027-01-11')
+
+      await user.click(within(panel).getByRole('button', { name: 'Not shown' }))
+      await user.click(within(panel).getByRole('button', { name: 'Save enrollment' }))
+      await waitFor(() =>
+        expect(sent('set_enrollment').at(-1)).toEqual({
+          p_workspace_id: 'ws-1',
+          p_input: { status: null, next_start_on: null },
+        }),
+      )
+      expect(await screen.findByText('Creators no longer see an enrollment notice')).toBeVisible()
+    })
+
+    it('says why a save was refused and keeps what was chosen', async () => {
+      signedInAs('owner')
+      answers({
+        workspace_program_enrollment: { program: true, can_manage: true, enrollment: null },
+        workspace_program_set_enrollment: refuse('invalid_input'),
+      })
+      const user = await openProgram(programState(live()))
+      const panel = await waitFor(enrollmentPanel)
+      await user.click(within(panel).getByRole('button', { name: 'Open' }))
+      await user.click(within(panel).getByRole('button', { name: 'Save enrollment' }))
+      expect(await within(panel).findByRole('alert')).toBeInTheDocument()
+      expect(within(panel).getByRole('button', { name: 'Open' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+    })
+
+    it('shows analysts what creators see without letting them change it', async () => {
+      signedInAs('analyst')
+      answers({
+        workspace_program_enrollment: {
+          program: true,
+          can_manage: false,
+          enrollment: { status: 'open', next_start_on: null, updated_at: '2026-12-04T21:00:00Z' },
+        },
+      })
+      await openProgram(programState(live(), { can_manage: false }))
+      const panel = await waitFor(enrollmentPanel)
+      expect(within(panel).getByRole('button', { name: 'Open' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      )
+      expect(within(panel).getByRole('button', { name: 'Open' })).toBeDisabled()
+      expect(within(panel).getByText('Admins and the owner can change it.')).toBeInTheDocument()
+      expect(
+        within(panel).queryByRole('button', { name: 'Save enrollment' }),
+      ).not.toBeInTheDocument()
     })
   })
 
