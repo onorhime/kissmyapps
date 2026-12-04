@@ -486,7 +486,8 @@ export function normalizeAppStore(
     ? null
     : toMinor(milliunits / 1000, currency);
   const refunded = finite(payload.revocationDate) !== null;
-  const token = text(payload.appAccountToken);
+  // A UUID, so its letter case carries no meaning; SDKs identify people in lower case.
+  const token = text(payload.appAccountToken)?.toLowerCase() ?? null;
   const appUserId = token ?? text(forwardedUserId);
   // Someone in the buyer's Family Sharing group did not pay for it.
   const shared = payload.inAppOwnershipType === "FAMILY_SHARED";

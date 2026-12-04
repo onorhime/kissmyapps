@@ -185,6 +185,11 @@ Deno.test("purchases, refunds, family sharing and sandbox map the way Apple docu
   const untagged = read({ appAccountToken: undefined }, "u-81");
   assertEquals([untagged.app_user_id, untagged.aliases], ["u-81", []]);
   assertEquals(read({ appAccountToken: undefined }, 42).app_user_id, null);
+  // The token is a UUID: its letter case does not matter, so it is read in lower case.
+  assertEquals(
+    read({ appAccountToken: TOKEN.toUpperCase() }).app_user_id,
+    TOKEN,
+  );
 });
 
 Deno.test("a forwarded body Apple did not sign is refused before the database", async () => {
