@@ -15,8 +15,9 @@
 --     such a sale is judged again when that arrives.
 --   * The list is part of the terms, so changing it is published as a new version. The
 --     agreement lists each product's rate in section 3 and the summary reads like
---     "30% on Marathon, 20% on Premium". Creators see the rates on the card (products, without
---     the codes); merchants and creators see which product each sale was (product_name).
+--     "30% on Marathon, 20% on Premium". Creators see the rates on the card, Links and
+--     Performance (products, without the codes); merchants and creators see which product each
+--     sale was (product_name).
 -- A program without a list keeps one commission: its terms, agreement and every answer are
 -- what they were, byte for byte.
 begin;
@@ -1836,6 +1837,45 @@ begin
         select jsonb_agg(jsonb_build_object('currency', x.currency, 'amount_minor', x.total) order by x.currency)
         from (select s.currency, sum(s.amount_minor)::bigint as total
           from kma_internal.program_payout_sums(v_platform, v_affiliate) s group by s.currency) x), '[]'::jsonb)));
+end $$;
+
+
+-- Creator links and performance ---------------------------------------------------------------
+-- Links and Performance name each product's rate, as the program's live terms have them and
+-- without the codes. Said only for a program that pays per product.
+create function kma_internal.program_link_products(p public.affiliate_programs) returns jsonb
+language sql stable set search_path = '' as $$
+  select coalesce((
+    select case when jsonb_array_length(kma_internal.program_terms_products(t.terms)) > 0 then jsonb_build_object(
+      'products', (select jsonb_agg(x.product - 'codes' order by x.place)
+        from jsonb_array_elements(kma_internal.program_terms_products(t.terms)) with ordinality x(product, place)))
+    end
+    from public.affiliate_program_terms t
+    where t.program_id = p.id and t.version = p.live_terms_version), '{}'::jsonb)
+$$;
+
+create or replace function kma_internal.program_link_brief(p public.affiliate_programs) returns jsonb
+language sql stable set search_path = '' as $$
+  select jsonb_build_object('program_id', p.id, 'slug', p.slug, 'name', p.name,
+    'currency', kma_internal.program_link_currency(p), 'earn_from', kma_internal.program_link_earn_from(p))
+    || kma_internal.program_link_products(p)
+$$;
+
+create or replace function public.partner_program_links() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare v_affiliate uuid := kma_internal.program_creator(false);
+begin
+  return jsonb_build_object(
+    'stats_days', 30,
+    'max_custom_links', 20,
+    'channels', (select jsonb_agg(jsonb_build_object('key', c.key, 'name', c.name) order by c.place)
+      from kma_internal.program_link_channels() c),
+    'programs', coalesce((
+      select jsonb_agg(kma_internal.program_links_json(p, v_affiliate) || kma_internal.program_link_products(p)
+          order by p.name, p.id)
+      from public.affiliate_program_members m
+      join public.affiliate_programs p on p.id = m.program_id
+      where m.affiliate_id = v_affiliate and m.status = 'active'), '[]'::jsonb));
 end $$;
 
 commit;

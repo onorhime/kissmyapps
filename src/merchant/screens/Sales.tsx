@@ -353,6 +353,7 @@ function Row({
       </td>
       <td className="mc-num-col mc-num mc-sales-amount">
         {formatAmount(sale.amount_minor, paidIn)}
+        {sale.product_name && <span className="mc-sub">{sale.product_name}</span>}
         {refund && <span className="mc-sub">{refund}</span>}
       </td>
       <td className="mc-num-col mc-num mc-sales-commission">

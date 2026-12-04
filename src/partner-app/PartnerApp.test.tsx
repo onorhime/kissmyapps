@@ -16,6 +16,7 @@ import { readProgramPerformance } from '../features/partner/performance/performa
 import { performanceFixture } from '../features/partner/performance/performance.fixture'
 import { readProgramSteps } from '../features/partner/performance/steps'
 import { stepsBackendFixture } from '../features/partner/performance/steps-backend.fixture'
+import { productRatesBackendFixture } from '../features/partner/product-rates-backend.fixture'
 import { PartnerApp } from './PartnerApp'
 import { currentAddress, parsePartnerRoute } from './routes'
 
@@ -382,6 +383,43 @@ describe('the partner pages', () => {
     expect(within(dialog).getByText('Part refunded')).toBeInTheDocument()
     expect(within(dialog).getByText('−$4.70')).toBeInTheDocument()
     expect(within(dialog).getByText('$10.00')).toBeInTheDocument()
+  })
+
+  it('names each product’s rate on Links and Performance, and the product of a sale on Earnings', async () => {
+    const user = userEvent.setup()
+    const rates =
+      'You earn 30% on English Speaking Marathon, 20% on SpeakSix Premium, $5.00 on Coaching.'
+    const supplied = gateway({
+      getProgramLinks: async () => result(readProgramLinks(productRatesBackendFixture.links)),
+      getProgramPerformance: async () =>
+        result(readProgramPerformance(productRatesBackendFixture.performance)),
+      getProgramEarnings: async () =>
+        result(readProgramEarnings(productRatesBackendFixture.earnings)),
+    }).gateway
+
+    const view = open('#links', supplied)
+    expect(await screen.findByRole('heading', { name: 'Your Rival Reader link' })).toBeVisible()
+    expect(screen.queryByText(rates)).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Program' }), 'SpeakSix')
+    expect(screen.getByRole('heading', { name: 'Your SpeakSix link' })).toBeVisible()
+    expect(screen.getByText(rates)).toBeVisible()
+    view.unmount()
+
+    const performance = open('#performance', supplied)
+    const money = await screen.findByRole('region', { name: 'Your money' })
+    expect(within(money).getByText(rates)).toBeVisible()
+    performance.unmount()
+
+    open('#earnings', supplied)
+    const recent = await screen.findByRole('table', { name: 'Recent commissions' })
+    expect(within(recent).getAllByText('English Speaking Marathon').length).toBeGreaterThan(0)
+    expect(within(recent).getAllByText('Coaching').length).toBeGreaterThan(0)
+    const premium = within(recent).getAllByText('SpeakSix Premium')[0].closest('tr')!
+    await user.click(within(premium).getByRole('button', { name: /^Details of the SpeakSix sale/ }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Product').nextElementSibling).toHaveTextContent(
+      'SpeakSix Premium',
+    )
   })
 
   it('shows the details and the agreements on Account, and saves a change', async () => {

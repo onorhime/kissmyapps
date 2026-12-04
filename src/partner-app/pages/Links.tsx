@@ -3,7 +3,7 @@ import type { FormEvent, RefObject } from 'react'
 import { Check, LoaderCircle, Plus } from 'lucide-react'
 import { PageHeader, Panel, Pill, Select, Skeleton } from '../../merchant/ui/Primitives'
 import type { PartnerDataGateway } from '../../features/partner/api'
-import { discountPercent } from '../../features/marketplace/model'
+import { discountPercent, productRatesLine } from '../../features/marketplace/model'
 import {
   COUNT_LABELS,
   conversionOf,
@@ -187,6 +187,7 @@ function ProgramLinksView({
       <Panel
         id="pa-main-link-title"
         title={`Your ${program.name} link`}
+        description={productRatesLine(program)}
         actions={
           program.working ? <Pill tone="positive">Live</Pill> : <Pill tone="warning">Paused</Pill>
         }

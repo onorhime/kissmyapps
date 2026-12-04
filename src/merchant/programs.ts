@@ -32,6 +32,30 @@ export interface Reward {
 }
 
 export const MAX_REWARDS = 5
+
+/**
+ * One product of a program that pays each product at its own rate: its name, the codes that
+ * recognise its sales (the business's kma_offer, Stripe price or product IDs, app store product
+ * IDs) and its commission. Creators read the same without the codes.
+ */
+export interface ProgramProduct extends ProductRate {
+  codes: string[]
+}
+
+/** A product's rate as creators read it on the card. */
+export interface ProductRate {
+  name: string
+  commission_type: CommissionType
+  commission_rate_bps: number | null
+  commission_fixed_minor: number | null
+  commission_duration: CommissionDuration
+  commission_months: number | null
+}
+
+export const MAX_PRODUCTS = 10
+export const MAX_PRODUCT_CODES = 10
+const PRODUCT_NAME_MAX = 60
+const PRODUCT_CODE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/
 const REWARD_KEY = /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/
 const REWARD_LABEL_MAX = 40
 const REWARD_MAX_MINOR = 100_000_000
@@ -115,6 +139,11 @@ export interface Program {
    * no discount. Missing in an older answer, which reads as null.
    */
   promo_codes?: PromoCodeCounts | null
+  /**
+   * The products paid at their own rates. Missing when the program pays one commission for
+   * every sale, and in an answer from before programs could pay per product.
+   */
+  products?: ProgramProduct[]
 }
 
 export interface Checklist {
@@ -212,6 +241,8 @@ export interface ProgramInput {
   checkout?: ProgramCheckout | null
   /** The discount buyers get with a creator's code, 100 to 9000; null for no codes. */
   buyer_discount_bps?: number | null
+  /** The whole product list, replacing what was saved; empty for one commission. */
+  products?: ProgramProduct[]
 }
 
 export class ProgramError extends Error {
@@ -257,6 +288,60 @@ function readReward(value: unknown): Reward | null {
   if (!REWARD_KEY.test(row.key) || !label || label.length > REWARD_LABEL_MAX) return null
   if (!wholeAmount(row.amount_minor, 1)) return null
   return { key: row.key, label, amount_minor: row.amount_minor as number }
+}
+
+/** A product's rate exactly as the database stores it, or null when it is not one. */
+export function readProductRate(value: unknown): ProductRate | null {
+  const row = record(value)
+  if (!row || typeof row.name !== 'string') return null
+  const name = row.name.trim()
+  const type = oneOf(row.commission_type, ['percent', 'fixed'] as const)
+  const duration = oneOf(row.commission_duration, ['first_payment', 'months', 'lifetime'] as const)
+  if (!name || name.length > PRODUCT_NAME_MAX || !type || !duration) return null
+  const rate = whole(row.commission_rate_bps)
+  const fixed = whole(row.commission_fixed_minor)
+  const months = whole(row.commission_months)
+  if (type === 'percent' ? !rate || rate > 10_000 : !fixed || fixed > 100_000_000) return null
+  if (duration === 'months' && (!months || months > 36)) return null
+  return {
+    name,
+    commission_type: type,
+    commission_rate_bps: type === 'percent' ? rate : null,
+    commission_fixed_minor: type === 'fixed' ? fixed : null,
+    commission_duration: duration,
+    commission_months: duration === 'months' ? months : null,
+  }
+}
+
+/**
+ * The rates of a program that pays per product, as creators read them (no codes). Null when the
+ * value is not a list of up to 10 readable rates, so a caller can refuse the whole answer.
+ */
+export function readProductRates(value: unknown): ProductRate[] | null {
+  if (!Array.isArray(value) || value.length > MAX_PRODUCTS) return null
+  const rates = value.map(readProductRate)
+  return rates.every((rate) => rate !== null) ? (rates as ProductRate[]) : null
+}
+
+/** The product list, when the answer has one. Money depends on it, so a bad entry refuses all. */
+function readProducts(row: Record<string, unknown>): Pick<Program, 'products'> {
+  if (row.products === undefined) return {}
+  if (!Array.isArray(row.products) || row.products.length > MAX_PRODUCTS) throw unreadable()
+  return {
+    products: row.products.map((item) => {
+      const rate = readProductRate(item)
+      const codes = record(item)?.codes
+      if (
+        !rate ||
+        !Array.isArray(codes) ||
+        codes.length < 1 ||
+        codes.length > MAX_PRODUCT_CODES ||
+        !codes.every((code) => typeof code === 'string' && PRODUCT_CODE.test(code))
+      )
+        throw unreadable()
+      return { ...rate, codes: codes as string[] }
+    }),
+  }
 }
 
 /**
@@ -338,6 +423,7 @@ function readProgram(value: unknown): Program | null {
     ...readEarning(row),
     ...readProgramAppLink(row),
     ...readPayment(row),
+    ...readProducts(row),
   }
 }
 
@@ -669,7 +755,32 @@ export interface ProgramDraft {
   /** Whether creators get promo codes; the discount is kept as typed while they are off. */
   codes?: boolean
   discount?: string
+  /**
+   * Whether each product is paid at its own rate, and the products as typed. Left out, the form
+   * has never shown the list and the program's list stays as it is; false sends an empty list.
+   * The rows are kept while it is off, so switching back loses nothing.
+   */
+  perProduct?: boolean
+  products?: ProductRow[]
 }
+
+/** A product as it is typed: the codes in one line, nothing converted yet. */
+export interface ProductRow {
+  name: string
+  /** The codes as typed, separated by commas, spaces or new lines. */
+  codes: string
+  commissionType: CommissionType
+  percent: string
+  fixed: string
+  duration: CommissionDuration
+  months: string
+}
+
+export type ProductPart = 'name' | 'codes' | 'amount' | 'months'
+/** Where a mistake in one product is shown: the row it is in, and which of its fields. */
+export type ProductField = `product:${number}:${ProductPart}`
+export const productField = (index: number, part: ProductPart): ProductField =>
+  `product:${index}:${part}`
 
 /** A reward as it is typed: the amount in normal money, nothing converted yet. */
 export interface RewardRow {
@@ -705,7 +816,8 @@ type NamedField =
   | 'productPrice'
   | 'successUrl'
   | 'discount'
-export type DraftField = NamedField | RewardField
+  | 'products'
+export type DraftField = NamedField | RewardField | ProductField
 export type DraftErrors = Partial<Record<DraftField, string>>
 
 /** The fields kept behind "More options". */
@@ -729,6 +841,32 @@ export function asksEarnFrom(
 }
 
 export const blankReward = (): RewardRow => ({ key: '', label: '', amount: '' })
+
+/** A new product row, starting from the commission the form already has. */
+export const blankProduct = (
+  from?: Pick<ProgramDraft, 'commissionType' | 'percent' | 'fixed' | 'duration' | 'months'>,
+): ProductRow => ({
+  name: '',
+  codes: '',
+  commissionType: from?.commissionType ?? 'percent',
+  percent: from?.percent ?? '',
+  fixed: from?.fixed ?? '',
+  duration: from?.duration ?? 'first_payment',
+  months: from?.months ?? '12',
+})
+
+/** A saved product as the form shows it. */
+function productRow(product: ProgramProduct): ProductRow {
+  return {
+    name: product.name,
+    codes: product.codes.join(', '),
+    commissionType: product.commission_type,
+    percent: product.commission_rate_bps ? bpsToPercent(product.commission_rate_bps) : '',
+    fixed: product.commission_fixed_minor ? minorToDollars(product.commission_fixed_minor) : '',
+    duration: product.commission_duration,
+    months: String(product.commission_months ?? 12),
+  }
+}
 
 const isBlank = (row: RewardRow) => !row.key.trim() && !row.label.trim() && !row.amount.trim()
 
@@ -758,6 +896,10 @@ export function draftFromProgram(
         }
       : {}),
     ...(paying ? paymentDraft(program) : {}),
+    // A program with a list opens with it; one without shows the list once it is switched on.
+    ...(program?.products?.length
+      ? { perProduct: true, products: program.products.map(productRow) }
+      : {}),
   }
 }
 
@@ -804,8 +946,23 @@ export const fieldMessages: Record<NamedField, string> = {
   productPrice: 'Enter a price like 9.99, up to 1,000,000.00.',
   successUrl: 'Enter the page buyers see after paying. It starts with https://',
   discount: 'Enter a whole percent from 1 to 90.',
+  products: 'Check the products. Each needs a name, at least one code and a commission.',
 }
 const FIXED_AMOUNT = 'Enter an amount like 20.00.'
+
+/** What is wrong with a product, said at the field. */
+export const productMessages = {
+  none: 'Add at least one product.',
+  tooMany: 'A program can have up to 10 products. Remove one.',
+  nameMissing: 'Name the product, like English Speaking Marathon.',
+  nameLong: 'Keep this to 60 characters.',
+  nameRepeated: 'Two products cannot have the same name.',
+  codesMissing: 'Add the code that recognises its sales, like marathon or price_1Abc.',
+  codesTooMany: 'A product can have up to 10 codes.',
+  codeInvalid: 'A code uses only letters, numbers and _ . : - and starts with a letter or number.',
+  codeRepeated: 'This code is already used. Each code recognises one product.',
+  checkout: 'A checkout link sells one product. Switch to one rate for every sale.',
+} as const
 
 /** What is wrong with a reward or the budget, said at the field. */
 export const rewardMessages = {
@@ -837,10 +994,92 @@ function httpsUrl(value: string): boolean {
   }
 }
 
-function commissionAmount(draft: ProgramDraft): number | null {
+function commissionAmount(
+  draft: Pick<ProgramDraft, 'commissionType' | 'percent' | 'fixed'>,
+): number | null {
   if (draft.commissionType === 'percent') return percentToBps(draft.percent)
   const minor = dollarsToMinor(draft.fixed)
   return minor !== null && minor >= 1 && minor <= 100_000_000 ? minor : null
+}
+
+/** The codes of a product as typed: split on commas, spaces and new lines. */
+export function splitCodes(value: string): string[] {
+  return value.split(/[\s,]+/).filter(Boolean)
+}
+
+const isBlankProduct = (row: ProductRow) => !row.name.trim() && !row.codes.trim()
+
+/** The products as the database takes them: every row that is filled in and reads right. */
+export function productsFromRows(rows: ProductRow[]): ProgramProduct[] {
+  return rows.flatMap((row) => {
+    const name = row.name.trim()
+    const codes = splitCodes(row.codes)
+    const amount = commissionAmount(row)
+    const months = row.duration === 'months' ? days(row.months, 1, 36) : null
+    if (!name || name.length > PRODUCT_NAME_MAX || amount === null) return []
+    if (
+      !codes.length ||
+      codes.length > MAX_PRODUCT_CODES ||
+      !codes.every((c) => PRODUCT_CODE.test(c))
+    )
+      return []
+    if (row.duration === 'months' && months === null) return []
+    return [
+      // In the order readProducts gives a saved product, so an unchanged list compares equal.
+      {
+        name,
+        commission_type: row.commissionType,
+        commission_rate_bps: row.commissionType === 'percent' ? amount : null,
+        commission_fixed_minor: row.commissionType === 'fixed' ? amount : null,
+        commission_duration: row.duration,
+        commission_months: months,
+        codes,
+      },
+    ]
+  })
+}
+
+/**
+ * What is wrong with the products, by the rules the database checks: 10 at most, each with a
+ * name of its own, 1 to 10 codes no other product has, and a commission. A row with nothing
+ * in it is not a product. `required` is for a list that is switched on, which needs one.
+ */
+export function validateProducts(rows: ProductRow[], required = false): DraftErrors {
+  const errors: DraftErrors = {}
+  const names = new Set<string>()
+  const codes = new Set<string>()
+  let filled = 0
+  rows.forEach((row, index) => {
+    if (isBlankProduct(row)) return
+    filled += 1
+    const name = row.name.trim()
+    if (!name) errors[productField(index, 'name')] = productMessages.nameMissing
+    else if (name.length > PRODUCT_NAME_MAX)
+      errors[productField(index, 'name')] = productMessages.nameLong
+    else if (names.has(name.toLowerCase()))
+      errors[productField(index, 'name')] = productMessages.nameRepeated
+    names.add(name.toLowerCase())
+    const typed = splitCodes(row.codes)
+    if (!typed.length) errors[productField(index, 'codes')] = productMessages.codesMissing
+    else if (typed.length > MAX_PRODUCT_CODES)
+      errors[productField(index, 'codes')] = productMessages.codesTooMany
+    else if (!typed.every((code) => PRODUCT_CODE.test(code)))
+      errors[productField(index, 'codes')] = productMessages.codeInvalid
+    else if (
+      typed.some((code) => codes.has(code.toLowerCase())) ||
+      new Set(typed.map((code) => code.toLowerCase())).size < typed.length
+    )
+      errors[productField(index, 'codes')] = productMessages.codeRepeated
+    for (const code of typed) codes.add(code.toLowerCase())
+    if (commissionAmount(row) === null)
+      errors[productField(index, 'amount')] =
+        row.commissionType === 'percent' ? fieldMessages.amount : FIXED_AMOUNT
+    if (row.duration === 'months' && days(row.months, 1, 36) === null)
+      errors[productField(index, 'months')] = fieldMessages.months
+  })
+  if (filled > MAX_PRODUCTS) errors.products = productMessages.tooMany
+  else if (required && filled === 0) errors.products = productMessages.none
+  return errors
 }
 
 const rewardAmount = (value: string) => {
@@ -948,7 +1187,10 @@ export function validateDraft(draft: ProgramDraft, published = false): DraftErro
   Object.assign(errors, validatePayment(draft, published))
   const earnFrom = draft.earnFrom ?? 'sales'
   // Only what the program pays for is checked: the rest is not on the page and is not sent.
-  if (earnFrom !== 'events') {
+  if (earnFrom !== 'events' && draft.perProduct) {
+    if (draft.paymentMode === 'kma_checkout') errors.products = productMessages.checkout
+    else Object.assign(errors, validateProducts(draft.products ?? [], true))
+  } else if (earnFrom !== 'events') {
     const typed = draft.commissionType === 'percent' ? draft.percent : draft.fixed
     if (typed.trim() ? commissionAmount(draft) === null : published)
       errors.amount = draft.commissionType === 'percent' ? fieldMessages.amount : FIXED_AMOUNT
@@ -976,9 +1218,12 @@ export function draftProgress(
 ): Pick<Checklist, 'details' | 'landing_page' | 'commission'> {
   const earnFrom = draft.earnFrom ?? 'sales'
   const rows = draft.rewards ?? []
-  const commission =
-    commissionAmount(draft) !== null &&
-    (draft.duration !== 'months' || days(draft.months, 1, 36) !== null)
+  const commission = draft.perProduct
+    ? draft.paymentMode !== 'kma_checkout' &&
+      productsFromRows(draft.products ?? []).length > 0 &&
+      Object.keys(validateProducts(draft.products ?? [], true)).length === 0
+    : commissionAmount(draft) !== null &&
+      (draft.duration !== 'months' || days(draft.months, 1, 36) !== null)
   // Events need at least one reward, nothing wrong in the list, and a budget.
   const rewards =
     earnFrom !== 'sales' &&
@@ -997,9 +1242,10 @@ export function draftProgress(
 
 type EarningKey = 'earn_from' | 'rewards' | 'reward_budget_minor'
 type PaymentKey = 'payment_mode' | 'checkout' | 'buyer_discount_bps'
+type ProductKey = 'products'
 /** Everything the form holds; what creators earn from and how buyers pay only when it asks. */
-export type DraftInput = Required<Omit<ProgramInput, EarningKey | PaymentKey>> &
-  Pick<ProgramInput, EarningKey | PaymentKey>
+export type DraftInput = Required<Omit<ProgramInput, EarningKey | PaymentKey | ProductKey>> &
+  Pick<ProgramInput, EarningKey | PaymentKey | ProductKey>
 
 /** The form as the database takes it. Call only for a draft that passes validateDraft. */
 export function inputFromDraft(draft: ProgramDraft): DraftInput {
@@ -1035,6 +1281,9 @@ export function inputFromDraft(draft: ProgramDraft): DraftInput {
               : null,
         }),
     ...(draft.paymentMode === undefined ? {} : paymentInput(draft)),
+    ...(draft.perProduct === undefined
+      ? {}
+      : { products: draft.perProduct ? productsFromRows(draft.products ?? []) : [] }),
   }
 }
 
@@ -1047,7 +1296,7 @@ const sentTogether = [
 /** What a program pays for does not use the other half of the form, which stays as it was saved. */
 const unusedKeys: Record<EarnFrom, string[]> = {
   sales: ['rewards', 'reward_budget_minor'],
-  events: sentTogether.flat(),
+  events: [...sentTogether.flat(), 'products'],
   both: [],
 }
 
@@ -1056,6 +1305,7 @@ const unsaved: Record<string, unknown> = {
   earn_from: 'sales',
   rewards: [],
   payment_mode: 'own_checkout',
+  products: [],
 }
 
 const sameValue = (a: unknown, b: unknown) =>
@@ -1079,6 +1329,8 @@ export function changedInput(
   // KissMyApps makes a checkout link's address; one's own checkout keeps the product as saved.
   if (draft.paymentMode === 'kma_checkout') delete next.landing_url
   if (draft.paymentMode === 'own_checkout') delete next.checkout
+  // With a product list the program-wide commission is the first product's, made by the database.
+  if (draft.perProduct) for (const key of sentTogether.flat()) delete next[key]
   const saved = program as unknown as Record<string, unknown> | null
   const changed: Record<string, unknown> = {}
   for (const key of Object.keys(next)) {
@@ -1122,6 +1374,8 @@ export function changesAgreement(draft: ProgramDraft, program: Program | null): 
     'payment_mode',
     'checkout',
     'buyer_discount_bps',
+    // The codes are in the terms too, though no word of the agreement names them.
+    'products',
   ].some((key) => key in changed)
 }
 
@@ -1156,6 +1410,25 @@ export function commissionHeadline(terms: CommissionTerms): string | null {
   return `${amount} ${join} every payment for ${months} ${months === 1 ? 'month' : 'months'}`
 }
 
+/** "30% on Marathon, 20% on Premium": each product's rate, as the database words it. */
+export function productsHeadline(products: ProductRate[], currency: string): string | null {
+  if (!products.length) return null
+  return products
+    .map((product) => {
+      const amount =
+        product.commission_type === 'percent'
+          ? `${bpsToPercent(product.commission_rate_bps ?? 0)}%`
+          : formatMoney(product.commission_fixed_minor ?? 0, currency)
+      return `${amount} on ${product.name}`
+    })
+    .join(', ')
+}
+
+/** "30% of the first payment": one product's rate in full, for a list of products. */
+export function productRateLine(product: ProductRate, currency: string): string | null {
+  return commissionHeadline({ ...product, currency })
+}
+
 const EXAMPLE_SALE_MINOR = 5000
 
 /** One worked example under the commission fields. Null until an amount is typed. */
@@ -1186,6 +1459,8 @@ export function draftTerms(draft: ProgramDraft): CommissionTerms {
 export interface EarnTerms extends CommissionTerms {
   earn_from: EarnFrom
   rewards: Reward[]
+  /** Each product's rate, when the program pays per product. */
+  products?: ProductRate[]
 }
 
 /** "$2.00 per Account created": one reward as a creator reads it. */
@@ -1200,13 +1475,17 @@ export function rewardLine(reward: Reward, currency: string): string {
  * with "plus rewards". Null until there is something to say.
  */
 export function earnHeadline(terms: EarnTerms): string | null {
-  if (terms.earn_from === 'sales') return commissionHeadline(terms)
+  const sales = () =>
+    terms.products?.length
+      ? productsHeadline(terms.products, terms.currency)
+      : commissionHeadline(terms)
+  if (terms.earn_from === 'sales') return sales()
   const rewards = terms.rewards
   if (terms.earn_from === 'events')
     return rewards.length
       ? rewards.map((reward) => rewardLine(reward, terms.currency)).join(', ')
       : null
-  const commission = commissionHeadline(terms)
+  const commission = sales()
   if (!commission) return null
   // A program that pays for both always has a reward once it is complete; until then the
   // line does not promise one.
@@ -1231,6 +1510,13 @@ export function draftEarning(draft: ProgramDraft): EarnTerms {
       : {}),
     earn_from: earnFrom,
     rewards: earnFrom === 'sales' ? [] : rewardsFromRows(draft.rewards ?? []),
+    ...(draft.perProduct && earnFrom !== 'events'
+      ? {
+          products: productsFromRows(draft.products ?? []).map(
+            ({ codes: _codes, ...rate }) => rate,
+          ),
+        }
+      : {}),
   }
 }
 

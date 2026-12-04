@@ -5377,6 +5377,115 @@ fieldset.mc-form-grid {
   }
 }
 
+/*
+ * Program products (mc-pgp-): the commission of a program that pays each product at its own
+ * rate. Each product is a well like a reward: its name, its codes, then its rate and how long it
+ * lasts, with the rate read back in words underneath.
+ */
+.mc-pgp-list {
+  display: grid;
+  gap: 8px;
+}
+.mc-pgp-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px;
+  align-items: end;
+  gap: 10px 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--mc-well);
+}
+.mc-pgp-item .mc-field label {
+  color: var(--mc-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+.mc-pgp-codes,
+.mc-pgp-rate,
+.mc-pgp-lasts,
+.mc-pgp-line,
+.mc-pgp-errors {
+  grid-column: 1 / -1;
+}
+.mc-pgp-codes input.mc-mono {
+  font-size: 14px;
+}
+.mc-pgp-rate,
+.mc-pgp-lasts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mc-pgp-amount,
+.mc-pgp-months {
+  width: 132px;
+}
+.mc-pgp-item .mc-affix input {
+  height: 38px;
+}
+.mc-pgp-line {
+  margin: 0;
+  color: var(--mc-muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+.mc-pgp-remove {
+  width: 32px;
+  height: 40px;
+}
+.mc-pgp-remove:disabled {
+  opacity: 0.35;
+}
+.mc-pgp-errors {
+  display: grid;
+  gap: 2px;
+}
+.mc-pgp-add {
+  justify-self: start;
+}
+.mc-prog-set:disabled .mc-pgp-remove {
+  display: none;
+}
+/* The products on the card creators will see: each one, and what it pays. */
+.mc-pgp-card-list {
+  display: grid;
+  gap: 6px;
+  margin: -4px 0 0;
+  padding: 0;
+  font-size: 14px;
+  line-height: 20px;
+  list-style: none;
+}
+.mc-pgp-card-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+.mc-pgp-card-list li > span:first-child {
+  min-width: 0;
+  color: #d4d4d8;
+  overflow-wrap: anywhere;
+}
+.mc-pgp-card-list li > span:last-child {
+  flex: none;
+  font-weight: 600;
+  text-align: right;
+}
+@media (pointer: coarse) {
+  .mc-pgp-item {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+  .mc-pgp-remove {
+    width: 44px;
+    height: 44px;
+  }
+  .mc-pgp-add {
+    min-height: 44px;
+  }
+}
+
 /* Creators: the invite link, who is waiting for an answer, who is promoting, who has left. */
 .mc-crt-none {
   color: var(--mc-muted);

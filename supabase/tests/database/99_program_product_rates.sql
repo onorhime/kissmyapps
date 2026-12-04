@@ -641,6 +641,21 @@ select pg_temp.check((select count(*) filter (where r->>'program_name' = 'SpeakS
     from jsonb_array_elements(pg_temp.call('ada', 'select public.partner_program_earnings()')->'recent') r),
   'the creator sees which product each commission was for');
 select pg_temp.capture('product_rates_earnings', pg_temp.call('ada', 'select public.partner_program_earnings()'));
+select pg_temp.check((select l->'products' = (select jsonb_agg(x - 'codes') from jsonb_array_elements((pg_temp.program('acme')).products) x)
+    from jsonb_array_elements(pg_temp.call('ada', 'select public.partner_program_links()')->'programs') l where l->>'slug' = (pg_temp.program('acme')).slug)
+  and (select not (l ? 'products')
+    from jsonb_array_elements(pg_temp.call('ada', 'select public.partner_program_links()')->'programs') l where l->>'slug' = (pg_temp.program('rival')).slug),
+  'Links name each product''s rate without its codes, and say nothing new for a program with one commission');
+select pg_temp.check((select s->'program'->'products' = (select jsonb_agg(x - 'codes') from jsonb_array_elements((pg_temp.program('acme')).products) x)
+    and (select bool_and((b->>'slug' = (pg_temp.program('acme')).slug) = (b ? 'products')) from jsonb_array_elements(s->'programs') b)
+    from pg_temp.call('ada', format('select public.partner_program_performance(%L)',
+      jsonb_build_object('slug', (pg_temp.program('acme')).slug, 'days', 30))) s)
+  and not (pg_temp.call('ada', format('select public.partner_program_performance(%L)',
+      jsonb_build_object('slug', (pg_temp.program('rival')).slug, 'days', 30)))->'program' ? 'products'),
+  'Performance names each product''s rate too, only for the program that pays per product');
+select pg_temp.capture('product_rates_links', pg_temp.call('ada', 'select public.partner_program_links()'));
+select pg_temp.capture('product_rates_performance', pg_temp.call('ada', format('select public.partner_program_performance(%L)',
+  jsonb_build_object('slug', (pg_temp.program('acme')).slug, 'days', 30))));
 
 -- Changing the list ---------------------------------------------------------------------------------
 select from pg_temp.save('owner', 'acme', jsonb_build_object('products', jsonb_set((pg_temp.program('acme')).products,
@@ -674,12 +689,12 @@ select pg_temp.check(pg_temp.books()
   and pg_temp.available('acme') = 100000 - (select sum(c.amount_minor + c.fee_minor) from public.program_commissions c
     where c.program_id = (pg_temp.program('acme')).id and c.status = 'held'),
   'every commission agrees with the balance: what each product earned was set aside, and nothing for the others');
-select pg_temp.check((select count(*) = 6 and bool_and(not has_function_privilege('service_role', p.oid, 'execute')
+select pg_temp.check((select count(*) = 7 and bool_and(not has_function_privilege('service_role', p.oid, 'execute')
     and not has_function_privilege('authenticated', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
     and 'search_path=""' = any(p.proconfig))
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname = 'kma_internal' and p.proname in ('program_terms_products', 'program_input_products', 'program_sale_refs',
-    'program_sale_product', 'program_agreement_rate', 'program_agreement_rates')),
+    'program_sale_product', 'program_agreement_rate', 'program_agreement_rates', 'program_link_products')),
   'the new helpers are closed to every API role and run with an empty search path');
 
 select 'ok ' || count(*) || ' program product rates assertions' from commission_assertions;

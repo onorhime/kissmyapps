@@ -443,6 +443,9 @@ function Recent({ recent }: { recent: RecentCommission[] }) {
                 <th scope="row">
                   <span className="pa-strong">{commission.program_name}</span>
                   {reward && <span className="mc-sub">{reward}</span>}
+                  {commission.product_name && (
+                    <span className="mc-sub">{commission.product_name}</span>
+                  )}
                 </th>
                 <td data-label={withRewards ? 'Date' : 'Sale date'}>
                   {commission.paid_at ? shortDay(commission.paid_at, now) : '—'}
@@ -545,6 +548,12 @@ function CommissionDetails({
           <dt>Program</dt>
           <dd>{commission.program_name}</dd>
         </div>
+        {commission.product_name && (
+          <div>
+            <dt>Product</dt>
+            <dd>{commission.product_name}</dd>
+          </div>
+        )}
         {commission.sale_amount_minor !== null && (
           <div>
             <dt>Sale</dt>

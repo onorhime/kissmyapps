@@ -1,4 +1,5 @@
-import { formatMoney } from '../../../merchant/programs'
+import { formatMoney, readProductRates } from '../../../merchant/programs'
+import type { ProductRate } from '../../../merchant/programs'
 import { oneOf, record, text } from '../../marketplace/model'
 import type { PartnerDataError, PartnerDataResult } from '../api/types'
 import { absent, readEarnFrom } from '../links/earnFrom'
@@ -29,6 +30,11 @@ export interface PerformanceProgram {
    * database from before events could be rewarded, which is a program that pays for sales.
    */
   earn_from?: EarnFrom
+  /**
+   * Each product's rate, when the program pays per product. Left out when it pays one
+   * commission, and by a database from before rates per product.
+   */
+  products?: ProductRate[]
 }
 
 /**
@@ -171,7 +177,8 @@ function readProgram(value: unknown): PerformanceProgram {
   const name = text(row?.name)
   const currency = currencyCode(row?.currency)
   const earnFrom = absent(row?.earn_from) ? undefined : readEarnFrom(row.earn_from)
-  if (!programId || !slug || !name || !currency || earnFrom === null)
+  const products = absent(row?.products) ? [] : readProductRates(row.products)
+  if (!programId || !slug || !name || !currency || earnFrom === null || products === null)
     throw new PerformanceUnreadable()
   // Only an answer that says what the program pays for has the key.
   return {
@@ -180,6 +187,7 @@ function readProgram(value: unknown): PerformanceProgram {
     name,
     currency,
     ...(earnFrom === undefined ? {} : { earn_from: earnFrom }),
+    ...(products.length ? { products } : {}),
   }
 }
 

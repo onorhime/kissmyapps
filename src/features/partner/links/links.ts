@@ -1,4 +1,5 @@
-import { formatMoney } from '../../../merchant/programs'
+import { formatMoney, readProductRates } from '../../../merchant/programs'
+import type { ProductRate } from '../../../merchant/programs'
 import { oneOf, record, text } from '../../marketplace/model'
 import type { PartnerDataErrorCode, PartnerDataStatus } from '../api/types'
 import { absent, creditedFor, readEarnFrom } from './earnFrom'
@@ -48,6 +49,11 @@ export interface LinkProgram {
    * database from before events could be rewarded, which is a program that pays for sales.
    */
   earn_from?: EarnFrom
+  /**
+   * Each product's rate, when the program pays per product. Left out when it pays one
+   * commission, and by a database from before rates per product.
+   */
+  products?: ProductRate[]
   /** False while the links open the page without crediting the creator. */
   working: boolean
   paused_reason: PausedReason | null
@@ -202,6 +208,7 @@ export function readLinkProgram(value: unknown): LinkProgram {
   const currency = currencyCode(row?.currency)
   const earnFrom = absent(row?.earn_from) ? undefined : readEarnFrom(row.earn_from)
   const promoCode = readPromoCode(row?.promo_code)
+  const products = absent(row?.products) ? [] : readProductRates(row.products)
   if (
     !row ||
     !programId ||
@@ -210,6 +217,7 @@ export function readLinkProgram(value: unknown): LinkProgram {
     !currency ||
     earnFrom === null ||
     promoCode === null ||
+    products === null ||
     typeof row.working !== 'boolean' ||
     !Array.isArray(row.links)
   )
@@ -223,6 +231,7 @@ export function readLinkProgram(value: unknown): LinkProgram {
     name: name.trim(),
     currency,
     ...(earnFrom === undefined ? {} : { earn_from: earnFrom }),
+    ...(products.length ? { products } : {}),
     working: row.working,
     paused_reason: row.working
       ? null

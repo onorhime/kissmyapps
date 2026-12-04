@@ -1190,6 +1190,72 @@ describe('program page', () => {
       expect(button('Save')).toBeDisabled()
     })
 
+    it('pays each product at its own rate when the merchant lists products', async () => {
+      signedInAs('owner')
+      const user = await openProgram(programState(null))
+      const products = [
+        {
+          name: 'English Speaking Marathon',
+          commission_type: 'percent',
+          commission_rate_bps: 3000,
+          commission_fixed_minor: null,
+          commission_duration: 'first_payment',
+          commission_months: null,
+          codes: ['marathon'],
+        },
+        {
+          name: 'SpeakSix Premium',
+          commission_type: 'percent',
+          commission_rate_bps: 2000,
+          commission_fixed_minor: null,
+          commission_duration: 'first_payment',
+          commission_months: null,
+          codes: ['com.speaksix.weekly', 'com.speaksix.monthly'],
+        },
+      ] as Program['products']
+      answers({
+        ...fake.state.table,
+        workspace_program_save: programState(
+          program({
+            revision: 1,
+            commission_rate_bps: 3000,
+            commission_duration: 'first_payment',
+            commission_months: null,
+            products,
+          }),
+        ),
+      })
+      await user.click(button('A rate per product'))
+      const row = (number: number) =>
+        within(screen.getByRole('group', { name: `Product ${number}` }))
+      const fill = async (number: number, name: string, codes: string, percent: string) => {
+        await user.type(row(number).getByLabelText('Product'), name)
+        await user.type(row(number).getByLabelText('Codes'), codes)
+        await user.clear(row(number).getByLabelText(`Commission percent for product ${number}`))
+        await user.type(
+          row(number).getByLabelText(`Commission percent for product ${number}`),
+          percent,
+        )
+        await user.click(row(number).getByRole('button', { name: 'First payment' }))
+      }
+      await fill(1, 'English Speaking Marathon', 'marathon', '30')
+      await user.click(button('Add product'))
+      await fill(2, 'SpeakSix Premium', 'com.speaksix.weekly, com.speaksix.monthly', '20')
+
+      expect(row(2).getByText('20% of the first payment')).toBeInTheDocument()
+      expect(
+        within(side()).getByText('30% on English Speaking Marathon, 20% on SpeakSix Premium'),
+      ).toBeInTheDocument()
+      expect(screen.queryByLabelText('Months of commission')).toBeNull()
+
+      await user.click(button('Save'))
+      expect(await screen.findByText('Draft saved')).toBeInTheDocument()
+      const input = (sent('save')[0] as { p_input: Record<string, unknown> }).p_input
+      expect(input.products).toEqual(products)
+      expect(input).not.toHaveProperty('commission_rate_bps')
+      expect(input).not.toHaveProperty('commission_duration')
+    })
+
     it('takes a fixed amount in normal money', async () => {
       signedInAs('owner')
       const user = await openProgram(programState(null))

@@ -14,6 +14,7 @@ import {
 import {
   programHeadline,
   programHeadlineClass,
+  programProductLines,
   programRewardLine,
   programRewardsLine,
 } from '../../marketplace/model'
@@ -295,16 +296,23 @@ function membershipLine(membership: ProgramMembership): string | null {
 }
 
 /**
- * What a program that pays for events pays, on its own page: the commission when there is one,
- * then each reward on a line. A program that pays for sales says it in its agreement, as ever.
+ * What a program that pays per product or for events pays, on its own page: each product's
+ * rate, or the commission when there is one, then each reward on a line. A program with one
+ * commission for sales says it in its agreement, as ever.
  */
 function WhatYouEarn({ program }: { program: MarketplaceProgram }) {
-  if (program.earn_from === 'sales' || program.rewards.length === 0) return null
-  const commission = program.earn_from === 'both' ? commissionHeadline(program) : null
+  const products = programProductLines(program)
+  if (products.length === 0 && (program.earn_from === 'sales' || program.rewards.length === 0))
+    return null
+  const commission =
+    products.length === 0 && program.earn_from === 'both' ? commissionHeadline(program) : null
   return (
     <div className="pmk-earn">
       <h3 id="pmk-earn-title">What you earn</h3>
       <ul aria-labelledby="pmk-earn-title">
+        {products.map((line) => (
+          <li key={line}>{line}</li>
+        ))}
         {commission && <li>{commission}</li>}
         {program.rewards.map((reward) => (
           <li key={reward.key}>{programRewardLine(reward, program.currency)}</li>
