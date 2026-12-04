@@ -194,8 +194,15 @@ PaymentIntent, and refund and dispute events by their Stripe object and state.
   are processed one by one, so a sale can briefly show no match, or an email match, before
   the receipt that carries the tag is read. Commission should be calculated after the hold
   period, not on first sight.
-- A tagged payment is matched to its click whatever the click's age. The attribution
-  window is applied only to email matches. Phase 4 decides what a late tagged sale earns.
+- A tagged payment is matched to its click only when the click is inside the attribution
+  window of the published terms, counted back from the payment (since migration
+  `20261204100000_program_tag_window.sql`; before it, tagged sales were matched whatever the
+  click's age). An older click is kept on the sale (`click_id`) and credited to nobody, with
+  `unmatched_reason = 'click_outside_window'`. The merchant sees those sales under exceptions
+  in Program activity. The buyer's email can still match the sale to a click inside the
+  window; a renewal still follows the first sale of its subscription (its own tag, copied from
+  the subscription, is usually older than the window by then); creator promo codes are not
+  affected. Sales matched before the migration keep their match.
 - Clicks on test-environment links are never matched.
 - A tag that does not belong to the program's product is kept on the sale (`click_id`)
   but the sale counts as unmatched (`click_record_id` empty).

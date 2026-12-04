@@ -63,6 +63,7 @@ const suites = [
   ['94_attribution_costs.sql', /^ok \d+ attribution cost assertions$/m],
   ['95_attribution_roi.sql', /^ok \d+ attribution roi assertions$/m],
   ['96_program_refund_recovery.sql', /^ok \d+ program refund recovery assertions$/m],
+  ['97_program_tag_window.sql', /^ok \d+ program tag window assertions$/m],
 ]
 
 const bin = postgresBin()
