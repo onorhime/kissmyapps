@@ -46,9 +46,10 @@ import type { AuthScreen } from './features/auth/preview'
 import { defaultProfile, previewLinks } from './features/partner/data'
 import type { PortalPage, PreviewLink, PreviewState, ProfileSection } from './features/partner/data'
 import { changeLinkStatus } from './features/partner/linkData'
+import { createPartnerDataGateway } from './features/partner/api'
 import type { PartnerDataGateway } from './features/partner/api'
-import { LivePartnerPortal, PartnerLiveWorkspaceProvider } from './features/partner/live'
 import { AdminPortalApp } from './features/admin'
+import { PartnerApp } from './partner-app/PartnerApp'
 import type { AdminGateway, AdminRoute } from './features/admin'
 import {
   canonicalWorkspaceHash,
@@ -62,7 +63,6 @@ import './features/partner/Reporting.css'
 import './features/partner/Payouts.css'
 import './features/partner/PartnerManagement.css'
 import './brand.css'
-import type { ReportingPeriod } from './features/partner/live/performanceData'
 import { MerchantConnectionPage } from './features/merchant-connections/MerchantConnectionPage'
 import { isMerchantRoute } from './features/merchant-connections/routing'
 import { marketplaceHash, programSlugFromHash } from './features/marketplace/routing'
@@ -81,11 +81,6 @@ const navigation = [
   { id: 'marketplace', label: 'Marketplace', icon: Store },
   { id: 'profile', label: 'Profile & Documents', icon: Files },
 ] as const
-
-/** A creator with program links only: the page has no "sources" to pick, so it is "Links". */
-const programNavigation = navigation.map((item) =>
-  item.id === 'links' ? { ...item, label: 'Links' } : item,
-)
 
 /** The design preview has sample data only; the marketplace exists on the live dashboard. */
 const previewNavigation = navigation.filter((item) => item.id !== 'marketplace')
@@ -247,12 +242,8 @@ function App({
   }))
   const [page, setPage] = useState<PortalPage>(() => currentPage(previewMode))
   const [programSlug, setProgramSlug] = useState<string | null>(currentProgramSlug)
-  const [legacyLinks, setLegacyLinks] = useState(false)
-  const partnerNavigation = previewMode
-    ? previewNavigation
-    : legacyLinks
-      ? navigation
-      : programNavigation
+  // The shell below is the design preview's; the live dashboard is the partner app.
+  const partnerNavigation = previewNavigation
   const [profileSection, setProfileSection] = useState<ProfileSection>(currentProfileSection)
   const [workspaceMode, setWorkspaceMode] = useState<Workspace>(() =>
     initialWorkspace({
@@ -292,26 +283,17 @@ function App({
     [previewMode, session.user],
   )
   const contextState = previewMode ? previewState : 'empty'
+  // Tests that give no gateway get one with no connection, so nothing reaches Supabase.
+  const testWithoutBackend = import.meta.env.MODE === 'test' && !partnerGateway
+  const liveGateway = useMemo(
+    () => partnerGateway ?? (testWithoutBackend ? createPartnerDataGateway(null) : undefined),
+    [partnerGateway, testWithoutBackend],
+  )
   const activationStatus = previewMode
     ? 'active'
     : session.status === 'authenticated' && activationState.userId === session.user?.id
       ? activationState.status
       : 'loading'
-  const [reportingDays, setReportingDays] = useState<ReportingPeriod>(30)
-  const liveReporting = useMemo(() => {
-    const end = new Date()
-    const start = new Date(end)
-    start.setUTCDate(start.getUTCDate() - (reportingDays - 1))
-    return {
-      startsOn: start.toISOString().slice(0, 10),
-      endsOn: end.toISOString().slice(0, 10),
-      timezone: 'UTC',
-      grain: 'day' as const,
-      // Production trends are rendered as a source-attribution table. The
-      // legacy preview keeps its independent date-series reporting controls.
-      breakdown: 'source' as const,
-    }
-  }, [reportingDays])
   const forcedPasswordScreen =
     !previewMode && session.status === 'authenticated' && session.recoveryMode && !recoveryComplete
       ? 'reset'
@@ -506,6 +488,11 @@ function App({
   }, [previewMode, workspaceHostname])
 
   useEffect(() => {
+    // The live partner dashboard names its pages and moves the focus itself.
+    if (!previewMode && !effectiveAuthScreen && workspaceMode === 'partner') {
+      previousView.current = 'partner-app'
+      return
+    }
     const title = effectiveAuthScreen
       ? {
           'sign-in': previewMode ? 'Sign-in preview' : 'Sign in',
@@ -804,6 +791,38 @@ function App({
     )
   }
 
+  if (!previewMode) {
+    return (
+      <div onFocusCapture={formGuard.capture} onPointerDownCapture={formGuard.capture}>
+        <NavigationGuardContext.Provider value={formGuard.request}>
+          <PartnerApp
+            gateway={liveGateway}
+            client={testWithoutBackend ? null : undefined}
+            identity={{ name: identity.name, email: identity.detail, initial: identity.initial }}
+            signingOut={signOutPending}
+            onSignOut={() => formGuard.request(() => void signOut())}
+          />
+        </NavigationGuardContext.Provider>
+        {signOutError && (
+          <div className="toast-region toast-region-live">
+            <div className="toast toast-error" role="alert" ref={signOutErrorRef} tabIndex={-1}>
+              <X size={17} aria-hidden="true" />
+              <span>{signOutError}</span>
+              <button
+                className="icon-button"
+                onClick={() => setSignOutError('')}
+                aria-label="Dismiss sign-out error"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+        )}
+        {formGuard.dialog}
+      </div>
+    )
+  }
+
   const navContent = (
     <>
       <a
@@ -960,86 +979,64 @@ function App({
           id="main-content"
           tabIndex={-1}
         >
-          {!previewMode ? (
-            <PartnerLiveWorkspaceProvider
-              sessionUserId={session.user?.id ?? null}
-              autoRefresh={page === 'performance'}
-              reporting={liveReporting}
-              gateway={partnerGateway}
-              client={import.meta.env.MODE === 'test' && !partnerGateway ? null : undefined}
-            >
-              <NavigationGuardContext.Provider value={formGuard.request}>
-                <LivePartnerPortal
-                  page={page}
-                  programSlug={programSlug}
-                  reportingDays={reportingDays}
-                  onReportingDaysChange={setReportingDays}
-                  onLegacyLinksChange={setLegacyLinks}
-                />
-              </NavigationGuardContext.Provider>
-            </PartnerLiveWorkspaceProvider>
-          ) : (
-            <>
-              <WorkspaceContext
-                state={contextState}
-                publicName={profile.publicName}
-                product={product}
-                onProductChange={setProduct}
+          <>
+            <WorkspaceContext
+              state={contextState}
+              publicName={profile.publicName}
+              product={product}
+              onProductChange={setProduct}
+            />
+            {page === 'performance' && (
+              <Performance
+                key={reportLink?.id ?? 'all-performance'}
+                state={previewState}
+                link={reportLink}
+                onClearLink={() => {
+                  setReportLink(null)
+                  document.getElementById('main-content')?.focus({ preventScroll: true })
+                  window.scrollTo({ top: 0, behavior: 'auto' })
+                }}
+                navigate={navigate}
+                onRetry={() => setPreviewState('sample')}
               />
-              {page === 'performance' && (
-                <Performance
-                  key={reportLink?.id ?? 'all-performance'}
-                  state={previewState}
-                  link={reportLink}
-                  onClearLink={() => {
-                    setReportLink(null)
-                    document.getElementById('main-content')?.focus({ preventScroll: true })
-                    window.scrollTo({ top: 0, behavior: 'auto' })
-                  }}
-                  navigate={navigate}
-                  onRetry={() => setPreviewState('sample')}
-                />
-              )}
-              {page === 'payouts' && (
-                <Payouts
-                  state={previewState}
-                  navigate={navigate}
-                  onRetry={() => setPreviewState('sample')}
-                />
-              )}
-              {page === 'links' && (
-                <Links
-                  state={previewState}
-                  links={links}
-                  onAdd={(link) => setLinks((current) => [...current, link])}
-                  onStatusChange={(id, action) =>
-                    setLinks((current) =>
-                      current.map((link) =>
-                        link.id === id ? changeLinkStatus(link, action) : link,
-                      ),
-                    )
-                  }
-                  onViewPerformance={(link) => {
-                    navigate('performance')
-                    setReportLink(link)
-                  }}
-                  notify={setToast}
-                  onRetry={() => setPreviewState('sample')}
-                />
-              )}
-              {page === 'profile' && (
-                <Profile
-                  state={previewState}
-                  profile={profile}
-                  onSave={setProfile}
-                  notify={setToast}
-                  onRetry={() => setPreviewState('sample')}
-                  section={profileSection}
-                  onSectionChange={(section) => navigate('profile', section)}
-                />
-              )}
-            </>
-          )}
+            )}
+            {page === 'payouts' && (
+              <Payouts
+                state={previewState}
+                navigate={navigate}
+                onRetry={() => setPreviewState('sample')}
+              />
+            )}
+            {page === 'links' && (
+              <Links
+                state={previewState}
+                links={links}
+                onAdd={(link) => setLinks((current) => [...current, link])}
+                onStatusChange={(id, action) =>
+                  setLinks((current) =>
+                    current.map((link) => (link.id === id ? changeLinkStatus(link, action) : link)),
+                  )
+                }
+                onViewPerformance={(link) => {
+                  navigate('performance')
+                  setReportLink(link)
+                }}
+                notify={setToast}
+                onRetry={() => setPreviewState('sample')}
+              />
+            )}
+            {page === 'profile' && (
+              <Profile
+                state={previewState}
+                profile={profile}
+                onSave={setProfile}
+                notify={setToast}
+                onRetry={() => setPreviewState('sample')}
+                section={profileSection}
+                onSectionChange={(section) => navigate('profile', section)}
+              />
+            )}
+          </>
           <footer className="page-footer">
             <span>© 2026 KissMyApps</span>
             <span>

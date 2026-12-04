@@ -2,7 +2,17 @@ export type Workspace = 'partner' | 'admin'
 
 const adminHostname = 'admin.kissmyapps.dev'
 const partnerHostname = 'partners.kissmyapps.dev'
-const partnerRoutes = new Set(['performance', 'payouts', 'links', 'marketplace', 'profile'])
+const partnerRoutes = new Set([
+  'performance',
+  'links',
+  'earnings',
+  'marketplace',
+  'account',
+  'support',
+  // Former addresses, still in emails and bookmarks: they open Earnings and Account.
+  'payouts',
+  'profile',
+])
 
 function routePrefix(hash: string): string {
   return hash.replace(/^#/, '').split('/')[0]?.toLowerCase() ?? ''

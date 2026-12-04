@@ -227,23 +227,22 @@ describe('Marketplace in the partner dashboard', () => {
     expect(explicitWorkspaceFromHash('#marketplace/speaksix')).toBe('partner')
   })
 
-  it('has its own entry in the navigation, between links and the profile', async () => {
+  it('has its own entry in the navigation, between earnings and the account', async () => {
     vi.mocked(useAuthSession).mockReturnValue(authenticatedSession)
     const { gateway } = liveGateway()
     openDashboard('/#performance', gateway)
 
-    await screen.findByRole('heading', { level: 1, name: 'Performance.' })
+    await screen.findByRole('heading', { level: 1, name: 'Performance' })
     expect(
       navigation()
         .getAllByRole('link')
         .map((link) => [link.textContent, link.getAttribute('href')]),
     ).toEqual([
       ['Performance', '#performance'],
-      ['Payouts', '#payouts'],
-      // "Links & Sources" only for a creator who still has older product links.
       ['Links', '#links'],
+      ['Earnings', '#earnings'],
       ['Marketplace', '#marketplace'],
-      ['Profile & Documents', '#profile'],
+      ['Account', '#account'],
     ])
   })
 
@@ -424,7 +423,7 @@ describe('arriving signed out to join a program', () => {
     await user.click(await screen.findByRole('button', { name: 'Open partner dashboard' }))
 
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Performance.' }),
+      await screen.findByRole('heading', { level: 1, name: 'Performance' }),
     ).toBeInTheDocument()
     expect(window.location.hash).toBe('#performance')
   })
