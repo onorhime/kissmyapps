@@ -4,7 +4,10 @@ import {
   commissionHeadline,
   formatMoney,
   initials,
+  productRateLine,
+  productsHeadline,
   readAgreement,
+  readProductRates,
 } from '../../merchant/programs'
 import type {
   AgreementDoc,
@@ -12,6 +15,7 @@ import type {
   Category,
   CommissionDuration,
   CommissionType,
+  ProductRate,
 } from '../../merchant/programs'
 import { isProgramSlug } from './routing'
 
@@ -82,6 +86,11 @@ export interface MarketplaceProgram {
   checkout?: CheckoutProduct
   /** The discount each creator's code gives buyers, 100 to 9000 (10% is 1000). Left out: none. */
   buyer_discount_bps?: number
+  /**
+   * Each product's rate, in the merchant's order, when the program pays per product. Left out
+   * when it pays one commission, and by an answer from before rates per product.
+   */
+  products?: ProductRate[]
 }
 
 export interface MarketplaceProgramDetail extends MarketplaceProgram {
@@ -233,6 +242,8 @@ export function readProgram(value: unknown): MarketplaceProgram | null {
   const pays = readEarnFrom(row)
   const offer = readBuyerOffer(row)
   if (!pays || !offer) return null
+  const products = row.products == null ? [] : readProductRates(row.products)
+  if (!products) return null
   return {
     slug: row.slug,
     name,
@@ -258,6 +269,7 @@ export function readProgram(value: unknown): MarketplaceProgram | null {
     ...pays,
     membership_status: oneOf(row.membership_status, MEMBERSHIP_STATUSES),
     ...offer,
+    ...(products.length ? { products } : {}),
   }
 }
 
@@ -322,16 +334,56 @@ function rewardsHeadline(rewards: readonly ProgramReward[], currency: string): s
   return more > 0 ? `${named} and ${more} more ${more === 1 ? 'reward' : 'rewards'}` : named
 }
 
+/** The rates a program pays: each product's ("30% on Marathon, 20% on Premium") or the one. */
+type SalesTerms = Pick<
+  MarketplaceProgram,
+  | 'commission_type'
+  | 'commission_rate_bps'
+  | 'commission_fixed_minor'
+  | 'currency'
+  | 'commission_duration'
+  | 'commission_months'
+  | 'products'
+>
+
+export function salesHeadline(program: SalesTerms): string | null {
+  return program.products?.length
+    ? productsHeadline(program.products, program.currency)
+    : commissionHeadline(program)
+}
+
+/**
+ * One line per product of a program that pays per product, for its own page:
+ * "English Speaking Marathon: 30% of the first payment". Empty for any other program.
+ */
+export function programProductLines(program: Pick<SalesTerms, 'products' | 'currency'>): string[] {
+  return (program.products ?? []).flatMap((product) => {
+    const rate = productRateLine(product, program.currency)
+    return rate ? [`${product.name}: ${rate}`] : []
+  })
+}
+
+/** "You earn 30% on Marathon, 20% on Premium.": for Links and Performance. Null for one rate. */
+export function productRatesLine(
+  program: Pick<SalesTerms, 'products' | 'currency'>,
+): string | null {
+  const headline = program.products?.length
+    ? productsHeadline(program.products, program.currency)
+    : null
+  return headline ? `You earn ${headline}.` : null
+}
+
 /**
  * What a program pays, in one line, the same wherever a program is shown and in the same words
- * as the program form and the agreement. Sales: "30% of every payment for 12 months". Events:
- * "$2.00 per Account created, $5.00 per Trial started", the first two rewards named and the
- * rest counted. Both: "30% of every payment for 12 months, plus rewards".
+ * as the program form and the agreement. Sales: "30% of every payment for 12 months", or each
+ * product's rate: "30% on Marathon, 20% on Premium". Events: "$2.00 per Account created, $5.00
+ * per Trial started", the first two rewards named and the rest counted. Both: "30% of every
+ * payment for 12 months, plus rewards".
  */
 export function programHeadline(program: MarketplaceProgram): string | null {
   const rewards = rewardsHeadline(program.rewards, program.currency)
   if (program.earn_from === 'events') return rewards
-  const commission = commissionHeadline(program)
+  const commission = salesHeadline(program)
   if (program.earn_from === 'both' && commission) return `${commission}, plus rewards`
   return commission ?? (program.earn_from === 'both' ? rewards : null)
 }
@@ -342,7 +394,7 @@ export function programHeadline(program: MarketplaceProgram): string | null {
  * everything it pays.
  */
 export function programRewardsLine(program: MarketplaceProgram): string | null {
-  if (program.earn_from !== 'both' || !commissionHeadline(program)) return null
+  if (program.earn_from !== 'both' || !salesHeadline(program)) return null
   return rewardsHeadline(program.rewards, program.currency)
 }
 

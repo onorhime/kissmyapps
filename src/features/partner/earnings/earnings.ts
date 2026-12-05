@@ -62,6 +62,11 @@ export interface RecentCommission {
   paid_at: string | null
   hold_until: string | null
   approved_at: string | null
+  /**
+   * The product whose rate the sale was paid at, in a program that pays per product. Left out
+   * otherwise, and by a database from before rates per product.
+   */
+  product_name?: string
 }
 
 /** A payout as the database stores it: made, being sent, arrived, or given back. */
@@ -164,6 +169,7 @@ function readCommission(value: unknown): RecentCommission | null {
   const currency = currencyCode(row.currency)
   const amount = minor(row.amount_minor)
   if (!id || !currency || amount === null) throw new EarningsUnreadable()
+  const product = text(row.product_name)?.trim()
   return {
     id,
     ...(named
@@ -182,6 +188,7 @@ function readCommission(value: unknown): RecentCommission | null {
     paid_at: moment(row.paid_at),
     hold_until: moment(row.hold_until),
     approved_at: moment(row.approved_at),
+    ...(product && kind === 'sale' ? { product_name: product } : {}),
   }
 }
 

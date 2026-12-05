@@ -8,6 +8,7 @@ import { LineChart } from '../../merchant/ui/Charts'
 import { seriesColors } from '../../merchant/ui/chart-utils'
 import { PageHeader, Panel, Pill, Segmented, Select, Skeleton } from '../../merchant/ui/Primitives'
 import type { PartnerDataGateway } from '../../features/partner/api'
+import { productRatesLine } from '../../features/marketplace/model'
 import { shortDay } from '../../features/partner/earnings/earnings'
 import {
   COUNT_LABELS,
@@ -578,6 +579,7 @@ function Money({ answer, program }: { answer: ProgramPerformance; program: Perfo
     money.paying_minor > 0 && `${amount(money.paying_minor)} is on its way to you`,
   ].filter((note): note is string => Boolean(note))
   const earnFrom = earnFromOf(program)
+  const rates = productRatesLine(program)
   return (
     <Panel
       id="pa-money-title"
@@ -599,6 +601,7 @@ function Money({ answer, program }: { answer: ProgramPerformance; program: Perfo
           <dd className="mc-num">{amount(money.paid_minor)}</dd>
         </div>
       </dl>
+      {rates && <p className="mc-panel-note mc-muted">{rates}</p>}
       {notes.length > 0 && <p className="mc-panel-note mc-muted">{notes.join(' · ')}</p>}
       <div className="pa-latest">
         <h3 id="pa-latest-title">{latestTitle(earnFrom)}</h3>

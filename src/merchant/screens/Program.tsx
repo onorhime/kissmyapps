@@ -1,6 +1,7 @@
 import { ProgramEnrollment } from './ProgramEnrollment'
 import { ProgramPages } from './ProgramPages'
 import { ProgramReadiness } from './ProgramReadiness'
+import { ProductFields } from './ProgramProducts'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
@@ -10,6 +11,7 @@ import {
   appPlatforms,
   asksEarnFrom,
   billingWords,
+  blankProduct,
   blankReward,
   categoryLabels,
   changedInput,
@@ -39,7 +41,9 @@ import {
   optionFields,
   optionsSummary,
   ProgramError,
+  productField,
   productLine,
+  productRateLine,
   programs,
   promoCountLine,
   promoErrorWords,
@@ -52,6 +56,8 @@ import {
   withRewardEvent,
 } from '../programs'
 import type {
+  ProductPart,
+  ProductRow,
   AgreementDoc,
   AppLink,
   Category,
@@ -359,6 +365,63 @@ function ProgramPage({
       const rows = change(current.rewards ?? [])
       return { ...current, rewards: rows.length ? rows : [blankReward()] }
     })
+
+  /** Puts back the products with one row changed, added or removed. */
+  const setProducts = (change: (rows: ProductRow[]) => ProductRow[]) =>
+    setDraft((current) => {
+      const rows = change(current.products ?? [])
+      return { ...current, products: rows.length ? rows : [blankProduct(current)] }
+    })
+
+  /** One rate for every sale, or a rate per product; the rows are kept while it is off. */
+  const choosePerProduct = (on: boolean) => {
+    setDraft((current) => ({
+      ...current,
+      perProduct: on,
+      products: current.products?.length ? current.products : [blankProduct(current)],
+    }))
+    setErrors((current) =>
+      Object.fromEntries(
+        Object.entries(current).filter(
+          ([field]) => !/^products?(:|$)/.test(field) && field !== 'amount' && field !== 'months',
+        ),
+      ),
+    )
+  }
+
+  const changeProduct = (index: number, patch: Partial<ProductRow>) => {
+    setProducts((rows) => rows.map((row, at) => (at === index ? { ...row, ...patch } : row)))
+    const fixed = new Set<string>(['products'])
+    const touched: Record<keyof ProductRow, ProductPart> = {
+      name: 'name',
+      codes: 'codes',
+      commissionType: 'amount',
+      percent: 'amount',
+      fixed: 'amount',
+      duration: 'months',
+      months: 'months',
+    }
+    for (const key of Object.keys(patch) as Array<keyof ProductRow>)
+      fixed.add(productField(index, touched[key]))
+    // A changed name or code can end a clash with another row.
+    if (patch.name !== undefined || patch.codes !== undefined)
+      for (const field of Object.keys(errors))
+        if (/^product:\d+:(name|codes)$/.test(field)) fixed.add(field)
+    if (Object.keys(errors).some((field) => fixed.has(field)))
+      setErrors((current) =>
+        Object.fromEntries(Object.entries(current).filter(([field]) => !fixed.has(field))),
+      )
+  }
+
+  const removeProduct = (index: number) => {
+    setProducts((rows) => rows.filter((_, at) => at !== index))
+    // The rows below move up, so what was said about each row no longer points at it.
+    setErrors((current) =>
+      Object.fromEntries(
+        Object.entries(current).filter(([field]) => !/^products?(:|$)/.test(field)),
+      ),
+    )
+  }
 
   const chooseLanding = (kind: LandingKind) => {
     if (kind === landingKind) return
@@ -824,6 +887,18 @@ function ProgramPage({
                       />
                     ) : null
                   }
+                  onPerProduct={choosePerProduct}
+                  products={
+                    <ProductFields
+                      rows={draft.products ?? []}
+                      currency={draft.currency}
+                      errors={errors}
+                      editable={editable}
+                      onRow={changeProduct}
+                      onAdd={() => setProducts((rows) => [...rows, blankProduct(draft)])}
+                      onRemove={removeProduct}
+                    />
+                  }
                   rewards={
                     <RewardFields
                       rows={draft.rewards ?? []}
@@ -1162,6 +1237,8 @@ function ProgramForm({
   rewards,
   payment,
   codes,
+  products,
+  onPerProduct,
 }: {
   draft: ProgramDraft
   errors: DraftErrors
@@ -1190,6 +1267,9 @@ function ProgramForm({
   payment: ReactNode
   /** Creator promo codes and the buyer discount, when the form asks. */
   codes: ReactNode
+  /** The product rows, shown when each product is paid at its own rate. */
+  products: ReactNode
+  onPerProduct: (on: boolean) => void
 }) {
   const file = useRef<HTMLInputElement>(null)
   const change = useRef<HTMLButtonElement>(null)
@@ -1419,71 +1499,93 @@ function ProgramForm({
               <p>What a creator earns per sale</p>
             </div>
             <div className="mc-prog-fields">
-              <div className="mc-prog-line">
-                <Segmented
-                  label="Commission type"
-                  value={draft.commissionType}
-                  options={[
-                    { value: 'percent', label: 'Percent' },
-                    { value: 'fixed', label: 'Fixed amount' },
-                  ]}
-                  onChange={(value) => set('commissionType', value, 'amount')}
-                />
-                <Bare
-                  label={
-                    draft.commissionType === 'percent' ? 'Commission percent' : 'Commission amount'
-                  }
-                  error={errors.amount}
-                  className="mc-prog-amount"
-                >
-                  {(props) =>
-                    draft.commissionType === 'percent' ? (
-                      <div className="mc-affix">
-                        <input
-                          {...props}
-                          inputMode="decimal"
-                          value={draft.percent}
-                          placeholder="30"
-                          autoComplete="off"
-                          onChange={(event) => set('percent', event.target.value, 'amount')}
-                        />
-                        <span aria-hidden="true">%</span>
-                      </div>
-                    ) : (
-                      <div className={dollars ? 'mc-affix is-prefix' : 'mc-affix'}>
-                        {dollars && <span aria-hidden="true">$</span>}
-                        <input
-                          {...props}
-                          inputMode="decimal"
-                          value={draft.fixed}
-                          placeholder="20.00"
-                          autoComplete="off"
-                          onChange={(event) => set('fixed', event.target.value, 'amount')}
-                        />
-                        {!dollars && <span aria-hidden="true">{draft.currency}</span>}
-                      </div>
-                    )
-                  }
-                </Bare>
-              </div>
-              <div className="mc-prog-line">
-                <Segmented
-                  label="Commission lasts"
-                  value={draft.duration}
-                  options={[
-                    { value: 'first_payment', label: 'First payment' },
-                    {
-                      value: 'months',
-                      label: /^\d{1,2}$/.test(draft.months.trim())
-                        ? `${Number(draft.months)} ${Number(draft.months) === 1 ? 'month' : 'months'}`
-                        : 'Months',
-                    },
-                    { value: 'lifetime', label: 'Every payment' },
-                  ]}
-                  onChange={(value) => set('duration', value, 'months')}
-                />
-              </div>
-              {example && <p className="mc-prog-example">{example}</p>}
+              {/* A checkout link sells one product, so it has one rate. */}
+              {(draft.paymentMode !== 'kma_checkout' || draft.perProduct) && (
+                <div className="mc-prog-line">
+                  <Segmented
+                    label="Rates"
+                    value={draft.perProduct ? 'products' : 'one'}
+                    options={[
+                      { value: 'one', label: 'One rate for every sale' },
+                      { value: 'products', label: 'A rate per product' },
+                    ]}
+                    onChange={(value) => onPerProduct(value === 'products')}
+                  />
+                </div>
+              )}
+              {draft.perProduct ? (
+                products
+              ) : (
+                <>
+                  <div className="mc-prog-line">
+                    <Segmented
+                      label="Commission type"
+                      value={draft.commissionType}
+                      options={[
+                        { value: 'percent', label: 'Percent' },
+                        { value: 'fixed', label: 'Fixed amount' },
+                      ]}
+                      onChange={(value) => set('commissionType', value, 'amount')}
+                    />
+                    <Bare
+                      label={
+                        draft.commissionType === 'percent'
+                          ? 'Commission percent'
+                          : 'Commission amount'
+                      }
+                      error={errors.amount}
+                      className="mc-prog-amount"
+                    >
+                      {(props) =>
+                        draft.commissionType === 'percent' ? (
+                          <div className="mc-affix">
+                            <input
+                              {...props}
+                              inputMode="decimal"
+                              value={draft.percent}
+                              placeholder="30"
+                              autoComplete="off"
+                              onChange={(event) => set('percent', event.target.value, 'amount')}
+                            />
+                            <span aria-hidden="true">%</span>
+                          </div>
+                        ) : (
+                          <div className={dollars ? 'mc-affix is-prefix' : 'mc-affix'}>
+                            {dollars && <span aria-hidden="true">$</span>}
+                            <input
+                              {...props}
+                              inputMode="decimal"
+                              value={draft.fixed}
+                              placeholder="20.00"
+                              autoComplete="off"
+                              onChange={(event) => set('fixed', event.target.value, 'amount')}
+                            />
+                            {!dollars && <span aria-hidden="true">{draft.currency}</span>}
+                          </div>
+                        )
+                      }
+                    </Bare>
+                  </div>
+                  <div className="mc-prog-line">
+                    <Segmented
+                      label="Commission lasts"
+                      value={draft.duration}
+                      options={[
+                        { value: 'first_payment', label: 'First payment' },
+                        {
+                          value: 'months',
+                          label: /^\d{1,2}$/.test(draft.months.trim())
+                            ? `${Number(draft.months)} ${Number(draft.months) === 1 ? 'month' : 'months'}`
+                            : 'Months',
+                        },
+                        { value: 'lifetime', label: 'Every payment' },
+                      ]}
+                      onChange={(value) => set('duration', value, 'months')}
+                    />
+                  </div>
+                  {example && <p className="mc-prog-example">{example}</p>}
+                </>
+              )}
             </div>
           </section>
         )}
@@ -1585,7 +1687,7 @@ function ProgramForm({
                   </p>
                   {errors.currency && <p className="mc-field-error">{errors.currency}</p>}
                 </div>
-                {draft.duration === 'months' && earnFrom !== 'events' && (
+                {draft.duration === 'months' && earnFrom !== 'events' && !draft.perProduct && (
                   <Field label="Months of commission" error={errors.months}>
                     {(props) => (
                       <div className="mc-affix">
@@ -2186,6 +2288,16 @@ function Preview({ draft, workspaceId }: { draft: ProgramDraft; workspaceId: str
         <p className={headline ? 'mc-prog-card-earn mc-num' : 'mc-prog-card-earn is-blank'}>
           {headline ?? earningStep[earning.earn_from].blank}
         </p>
+        {(earning.products?.length ?? 0) > 0 && (
+          <ul className="mc-pgp-card-list" aria-label="Products">
+            {earning.products!.map((product) => (
+              <li key={product.name}>
+                <span>{product.name}</span>
+                <span className="mc-num">{productRateLine(product, earning.currency)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         {listed.length > 0 && (
           <ul className="mc-pgr-card-list" aria-label="Rewards">
             {listed.map((reward) => (

@@ -65,6 +65,8 @@ export interface Sale {
   store: SaleStore | null
   /** The creator's promo code the buyer used, when the sale came with one of the program's codes. */
   promotion_code: string | null
+  /** The product whose rate the sale was paid at, for a program that pays per product. */
+  product_name?: string
 }
 
 export interface SalesProgram {
@@ -177,6 +179,7 @@ function saleFrom(value: unknown): Sale | null {
       typeof row.promotion_code === 'string' && PROMO_CODE.test(row.promotion_code)
         ? row.promotion_code
         : null,
+    ...(text(row.product_name) ? { product_name: text(row.product_name)! } : {}),
   }
 }
 
@@ -288,6 +291,8 @@ const notEarnedReasons: Record<string, string> = {
   no_creator: 'No creator was credited',
   // A program that pays creators for events only.
   sales_not_rewarded: 'Your program pays for events, not sales',
+  // A program that pays per product, and a sale that named none of them.
+  product_not_in_program: 'Not a product in your program',
 }
 
 export interface SaleStatusWords {
