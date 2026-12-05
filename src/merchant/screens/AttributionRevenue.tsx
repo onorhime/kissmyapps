@@ -2,7 +2,7 @@ import { MOBILE_SDK } from '../config'
 import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Plus, Trash2, TriangleAlert } from 'lucide-react'
-import { api } from '../api'
+import { api, STORES_SENT } from '../api'
 import type { Attribution, Project, RevenueEvent, RevenueSetup, Role, StoreProvider } from '../api'
 import { CURRENCIES } from '../attribution'
 import { formatAgo, formatCount, plural } from '../format'
@@ -27,7 +27,29 @@ import { SettingsRow } from './Settings'
 // Revenue: the Settings card that says how payments reach the project and which events are
 // payments, and the Setup step with each SDK's revenue call.
 
-const STORE_NAMES: Record<StoreProvider, string> = { revenuecat: 'RevenueCat', adapty: 'Adapty' }
+const STORE_NAMES: Record<StoreProvider, string> = {
+  revenuecat: 'RevenueCat',
+  adapty: 'Adapty',
+  app_store_server: 'App Store',
+  google_play: 'Google Play',
+}
+
+/** "A", "A and B", "A, B and C". */
+function listed(names: string[]): string {
+  return names.length < 2
+    ? (names[0] ?? '')
+    : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+}
+
+/** The stores the connected tools send purchases of: "App Store and Google Play", or one. */
+function storesCounted(connected: Array<{ provider: StoreProvider }>): string {
+  const stores = new Set(connected.flatMap((store) => STORES_SENT[store.provider]))
+  return listed(
+    (['app_store', 'play_store'] as const)
+      .filter((store) => stores.has(store))
+      .map((store) => (store === 'app_store' ? 'App Store' : 'Google Play')),
+  )
+}
 
 function useAction() {
   const { notify } = useStore()
@@ -160,14 +182,14 @@ function RevenueStatus({ project, setup }: { project: Project; setup: RevenueSet
         <li>
           {connected.length > 0 ? (
             <>
-              {connected.map((store) => STORE_NAMES[store.provider]).join(' and ')}{' '}
-              {connected.length === 1 ? 'is' : 'are'} connected: App Store and Google Play purchases
-              count on their own.
+              {listed(connected.map((store) => STORE_NAMES[store.provider]))}{' '}
+              {connected.length === 1 ? 'is' : 'are'} connected: {storesCounted(connected)}{' '}
+              purchases count on their own.
             </>
           ) : (
             <>
-              No store tool connected. Using RevenueCat or Adapty? Connect it in {connections} and
-              App Store and Google Play purchases count on their own.
+              No store connected. Connect RevenueCat, Adapty, the App Store or Google Play in{' '}
+              {connections} and in-app purchases count on their own.
             </>
           )}
         </li>

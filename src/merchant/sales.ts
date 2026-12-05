@@ -35,7 +35,7 @@ export type SaleStatus =
   | 'other'
 
 /** Where a sale was reported from: Stripe, or an in-app purchase tool. */
-export type SaleSource = 'stripe' | 'revenuecat' | 'adapty'
+export type SaleSource = 'stripe' | 'revenuecat' | 'adapty' | 'app_store_server' | 'google_play'
 /** The store an in-app purchase was made in, as RevenueCat or Adapty report it. */
 export type SaleStore = 'app_store' | 'play_store' | 'stripe' | 'amazon' | 'other'
 
@@ -129,7 +129,13 @@ const SALE_STATUSES: ReadonlyArray<Exclude<SaleStatus, 'other'>> = [
   'not_judged',
 ]
 
-const SALE_SOURCES: readonly SaleSource[] = ['stripe', 'revenuecat', 'adapty']
+const SALE_SOURCES: readonly SaleSource[] = [
+  'stripe',
+  'revenuecat',
+  'adapty',
+  'app_store_server',
+  'google_play',
+]
 const SALE_STORES: readonly SaleStore[] = ['app_store', 'play_store', 'stripe', 'amazon', 'other']
 /** A promo code as Stripe and the program store it: capitals and digits, 3 to 20. */
 const PROMO_CODE = /^[A-Z0-9]{3,20}$/
@@ -365,6 +371,8 @@ const storeWords: Record<SaleStore, string> = {
 const toolWords: Record<Exclude<SaleSource, 'stripe'>, string> = {
   revenuecat: 'RevenueCat',
   adapty: 'Adapty',
+  app_store_server: 'App Store',
+  google_play: 'Google Play',
 }
 
 /**

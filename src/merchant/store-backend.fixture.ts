@@ -2,8 +2,11 @@
 // connection made and the sales are the real captures of the database suite
 // supabase/tests/database/91_program_store_sales.sql (the JSON after each "capture <name>" line,
 // same key names); the three-app list is written by hand to the same shape, to show a removed
-// connection is never listed. The readers (store.backend.test.ts), the Connections cards
-// (connections.tools.test.tsx) and the Sales screen (sales.store.test.tsx) check these shapes.
+// connection is never listed. The App Store answers are the captures of
+// supabase/tests/database/102_program_app_store_server.sql, the Google Play ones of
+// supabase/tests/database/103_program_google_play.sql. The readers (store.backend.test.ts),
+// the Connections cards (connections.tools.test.tsx) and the Sales screen (sales.store.test.tsx)
+// check these shapes.
 // Figures are not relied on. The header value is a plain placeholder, never a real one.
 
 const FLUENT = '0be808cd-1411-4791-b8f2-ce3038d2c865'
@@ -232,6 +235,129 @@ export const storeBackendFixture: Record<string, unknown> = {
       { id: FLUENT, name: 'Fluent' },
       { id: SPEAKSIX, name: 'SpeakSix' },
       { id: DUOFLASH, name: 'DuoFlash' },
+    ],
+  },
+  // The App Store connection, sent by the merchant's own server (suite
+  // supabase/tests/database/102_program_app_store_server.sql): it also names the app's bundle ID
+  // and Apple's commission.
+  'workspace_store_connection_create.app_store_server': {
+    id: '29ee3e15-e683-488c-b7ac-d7e03bdac4bf',
+    status: 'active',
+    provider: 'app_store_server',
+    bundle_id: 'com.speaksix.app',
+    sales_30d: 0,
+    created_at: '2026-12-04T23:03:28.865201+00:00',
+    events_30d: 0,
+    project_id: 'c768ddbf-0f62-4f1e-8200-3068d47d21ed',
+    ignored_30d: 0,
+    webhook_url:
+      'https://mmyruzjemjecqyivhrgr.supabase.co/functions/v1/program-store-webhook/app_store_server',
+    header_value: PLACEHOLDER_HEADER_VALUE,
+    project_name: 'SpeakSix',
+    last_event_at: null,
+    store_fee_bps: 1500,
+  },
+  'workspace_store_connection_create.google_play': {
+    id: '44ba772c-9bea-425c-b400-9180b3bb9518',
+    status: 'active',
+    problem: null,
+    provider: 'google_play',
+    sales_30d: 0,
+    created_at: '2026-12-05T11:40:42.474903+00:00',
+    events_30d: 0,
+    problem_at: null,
+    project_id: 'cf4dc4c0-4687-4e5f-af05-350f904b89dc',
+    ignored_30d: 0,
+    webhook_url:
+      'https://mmyruzjemjecqyivhrgr.supabase.co/functions/v1/program-store-webhook/google_play',
+    client_email: 'kma-play@speaksix-play.iam.gserviceaccount.com',
+    header_value: PLACEHOLDER_HEADER_VALUE,
+    package_name: 'com.speaksix.app',
+    project_name: 'SpeakSix',
+    last_event_at: null,
+  },
+  'workspace_store_connections.google_play': {
+    projects: [
+      {
+        id: 'cf4dc4c0-4687-4e5f-af05-350f904b89dc',
+        name: 'SpeakSix',
+      },
+    ],
+    can_manage: true,
+    connections: [
+      {
+        id: '44ba772c-9bea-425c-b400-9180b3bb9518',
+        status: 'active',
+        problem: 'access_denied',
+        provider: 'google_play',
+        sales_30d: 0,
+        created_at: '2026-12-05T11:40:42.474903+00:00',
+        events_30d: 0,
+        problem_at: '2026-12-05T11:40:42.709683+00:00',
+        project_id: 'cf4dc4c0-4687-4e5f-af05-350f904b89dc',
+        ignored_30d: 0,
+        webhook_url:
+          'https://mmyruzjemjecqyivhrgr.supabase.co/functions/v1/program-store-webhook/google_play',
+        client_email: 'kma-play@speaksix-play.iam.gserviceaccount.com',
+        package_name: 'com.speaksix.app',
+        project_name: 'SpeakSix',
+        last_event_at: null,
+      },
+      {
+        id: '2e51930e-1151-4582-b37b-838e90099931',
+        status: 'active',
+        provider: 'revenuecat',
+        sales_30d: 0,
+        created_at: '2026-12-05T11:40:42.474903+00:00',
+        events_30d: 0,
+        project_id: 'cf4dc4c0-4687-4e5f-af05-350f904b89dc',
+        ignored_30d: 0,
+        webhook_url:
+          'https://mmyruzjemjecqyivhrgr.supabase.co/functions/v1/program-store-webhook/revenuecat',
+        project_name: 'SpeakSix',
+        last_event_at: null,
+      },
+    ],
+  },
+  'workspace_store_connections.app_store': {
+    projects: [
+      {
+        id: 'c768ddbf-0f62-4f1e-8200-3068d47d21ed',
+        name: 'SpeakSix',
+      },
+    ],
+    can_manage: true,
+    connections: [
+      {
+        id: '29ee3e15-e683-488c-b7ac-d7e03bdac4bf',
+        status: 'active',
+        provider: 'app_store_server',
+        bundle_id: 'com.speaksix.app',
+        sales_30d: 0,
+        created_at: '2026-12-04T23:03:28.865201+00:00',
+        events_30d: 0,
+        project_id: 'c768ddbf-0f62-4f1e-8200-3068d47d21ed',
+        ignored_30d: 0,
+        webhook_url:
+          'https://mmyruzjemjecqyivhrgr.supabase.co/functions/v1/program-store-webhook/app_store_server',
+        project_name: 'SpeakSix',
+        last_event_at: null,
+        store_fee_bps: 1500,
+      },
+      {
+        id: '6913210d-9774-461b-9612-42bf7069b846',
+        status: 'active',
+        provider: 'revenuecat',
+        sales_30d: 0,
+        created_at: '2026-12-04T23:03:28.865201+00:00',
+        events_30d: 0,
+        project_id: 'c768ddbf-0f62-4f1e-8200-3068d47d21ed',
+        ignored_30d: 0,
+        webhook_url:
+          'https://mmyruzjemjecqyivhrgr.supabase.co/functions/v1/program-store-webhook/revenuecat',
+        project_name: 'SpeakSix',
+        last_event_at: null,
+      },
     ],
   },
 }

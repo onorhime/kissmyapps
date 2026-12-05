@@ -1485,9 +1485,73 @@ export type Api = typeof api
 // The answers below come from newer database functions that raise a stable code in DETAIL, as
 // the program functions do, so they are read strictly and fail as a ProgramError carrying it.
 
-/** The tools that report App Store and Google Play purchases, one webhook per app each. */
-export type StoreProvider = 'revenuecat' | 'adapty'
-export const STORE_PROVIDERS: readonly StoreProvider[] = ['revenuecat', 'adapty']
+/**
+ * The tools that report App Store and Google Play purchases, one webhook per app each. Then the
+ * merchant's own server, which sends on the App Store transactions Apple signed, and Google Play
+ * itself, whose notifications KissMyApps reads the orders of with the merchant's service account.
+ */
+export type StoreProvider = 'revenuecat' | 'adapty' | 'app_store_server' | 'google_play'
+export const STORE_PROVIDERS: readonly StoreProvider[] = [
+  'revenuecat',
+  'adapty',
+  'app_store_server',
+  'google_play',
+]
+
+/** The stores each connection sends purchases of; two connections of an app may share one. */
+export const STORES_SENT: Readonly<
+  Record<StoreProvider, ReadonlyArray<'app_store' | 'play_store'>>
+> = {
+  revenuecat: ['app_store', 'play_store'],
+  adapty: ['app_store', 'play_store'],
+  app_store_server: ['app_store'],
+  google_play: ['play_store'],
+}
+
+/** Apple's commission on the App Store connection: 15% (Small Business Program) or 30%. */
+export type AppStoreFee = 1500 | 3000
+export const APP_STORE_FEES: readonly AppStoreFee[] = [1500, 3000]
+/** An app's bundle ID as App Store Connect shows it: com.example.app. */
+export const BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9.-]{0,154}$/
+/** An Android app's package name as Play Console shows it: com.example.app. */
+export const PACKAGE_NAME = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/
+/** A Google Cloud service account's email, as its JSON key names it. */
+export const SERVICE_ACCOUNT_EMAIL =
+  /^[a-z0-9][a-z0-9._-]{0,99}@[a-z0-9][a-z0-9.-]{0,99}\.gserviceaccount\.com$/
+
+/** What a Google Play connection needs of a service account's JSON key. */
+export interface ServiceAccountKey {
+  type: 'service_account'
+  client_email: string
+  private_key: string
+}
+
+/**
+ * Reads a service account's JSON key file as Google Cloud downloads it, keeping only what the
+ * connection needs; null when the file is not one.
+ */
+export function readServiceAccountKey(text: string): ServiceAccountKey | null {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const row = value as Record<string, unknown>
+  if (
+    row.type !== 'service_account' ||
+    typeof row.client_email !== 'string' ||
+    row.client_email.length > 254 ||
+    !SERVICE_ACCOUNT_EMAIL.test(row.client_email) ||
+    typeof row.private_key !== 'string' ||
+    row.private_key.length < 200 ||
+    row.private_key.length > 8192 ||
+    !/PRIVATE KEY-{5}/.test(row.private_key)
+  )
+    return null
+  return { type: 'service_account', client_email: row.client_email, private_key: row.private_key }
+}
 
 export interface StoreConnection {
   id: string
@@ -1504,6 +1568,14 @@ export interface StoreConnection {
   ignored_30d: number
   /** Where the tool sends events. Not a secret, so it can be shown again; null when not sent. */
   webhook_url: string | null
+  /** The App Store connection only: the app's bundle ID and Apple's commission. */
+  bundle_id?: string
+  store_fee_bps?: AppStoreFee
+  /** Google Play only: the app's package name, the service account and whether Google refused it. */
+  package_name?: string
+  client_email?: string | null
+  problem?: 'access_denied' | null
+  problem_at?: string | null
 }
 
 export interface StoreConnections {
@@ -1565,7 +1637,7 @@ function timeOf(value: unknown): string | null {
 const nameOf = (value: unknown, fallback: string) =>
   typeof value === 'string' && value.trim() ? value.trim() : fallback
 
-function choiceOf<T extends string>(value: unknown, allowed: readonly T[]): T {
+function choiceOf<T extends string | number>(value: unknown, allowed: readonly T[]): T {
   if (!allowed.includes(value as T)) throw refused()
   return value as T
 }
@@ -1585,7 +1657,34 @@ function readStoreConnection(value: unknown, names: Map<string, string>): StoreC
     sales_30d: countOf(row.sales_30d),
     ignored_30d: countOf(row.ignored_30d),
     webhook_url: webhookAddress(row.webhook_url),
+    ...appStoreFacts(row),
+    ...googlePlayFacts(row),
   }
+}
+
+/** The package name, service account and access problem of a Google Play connection. */
+function googlePlayFacts(
+  row: Record<string, unknown>,
+): Pick<StoreConnection, 'package_name' | 'client_email' | 'problem' | 'problem_at'> {
+  if (row.provider !== 'google_play') return {}
+  if (typeof row.package_name !== 'string' || !PACKAGE_NAME.test(row.package_name)) throw refused()
+  if (row.client_email != null && typeof row.client_email !== 'string') throw refused()
+  return {
+    package_name: row.package_name,
+    client_email: row.client_email ?? null,
+    problem: row.problem == null ? null : choiceOf(row.problem, ['access_denied'] as const),
+    problem_at: timeOf(row.problem_at),
+  }
+}
+
+/** The bundle ID and Apple's commission of an App Store connection; nothing for the others. */
+function appStoreFacts(
+  row: Record<string, unknown>,
+): Pick<StoreConnection, 'bundle_id' | 'store_fee_bps'> {
+  if (row.provider !== 'app_store_server') return {}
+  if (row.bundle_id === undefined && row.store_fee_bps === undefined) return {}
+  if (typeof row.bundle_id !== 'string' || !BUNDLE_ID.test(row.bundle_id)) throw refused()
+  return { bundle_id: row.bundle_id, store_fee_bps: choiceOf(row.store_fee_bps, APP_STORE_FEES) }
 }
 
 /** Reads a `workspace_store_connections` answer, refusing one that cannot draw the cards. */
@@ -1631,6 +1730,14 @@ const HEADER_VALUE = /^Bearer [A-Za-z0-9_-]{16,128}={0,2}$/
  * Reads what `workspace_store_connection_create` and `_rotate` answer: the connection with the
  * webhook address and the header value beside it (or under `connection`).
  */
+/**
+ * Google Play's push endpoint: Pub/Sub cannot send a header, so the value after "Bearer " goes in
+ * the address. Shown once, like the header value it is made of.
+ */
+export function pushEndpoint(made: StoreWebhook): string {
+  return `${made.webhook_url}?token=${encodeURIComponent(made.header_value.replace(/^Bearer /, ''))}`
+}
+
 export function readStoreWebhook(value: unknown): StoreWebhook {
   const body = objectOf(value)
   const address = webhookAddress(body.webhook_url)
@@ -1690,18 +1797,41 @@ async function strictRpc(name: string, args: Record<string, unknown>): Promise<u
   return response.data
 }
 
-/** RevenueCat and Adapty, connected per app. Owners and admins change them. */
+/** RevenueCat, Adapty, the App Store sent by your server and Google Play, per app. Owners and admins change them. */
 export const storeConnections = {
   list: async (workspaceId: string) =>
     readStoreConnections(
       await strictRpc('workspace_store_connections', { p_workspace_id: workspaceId }),
     ),
-  create: async (workspaceId: string, projectId: string, provider: StoreProvider) =>
+  /** The App Store connection also takes the app's bundle ID and Apple's commission. */
+  create: async (
+    workspaceId: string,
+    projectId: string,
+    provider: StoreProvider,
+    appStore?: { bundle_id: string; store_fee_bps: AppStoreFee },
+  ) =>
     readStoreWebhook(
       await strictRpc('workspace_store_connection_create', {
         p_workspace_id: workspaceId,
         p_project_id: projectId,
         p_provider: provider,
+        ...(appStore
+          ? { p_bundle_id: appStore.bundle_id, p_store_fee_bps: appStore.store_fee_bps }
+          : {}),
+      }),
+    ),
+  /** Google Play: the app's package name and a service account Google lets read its orders. */
+  createGooglePlay: async (
+    workspaceId: string,
+    projectId: string,
+    googlePlay: { package_name: string; service_account: ServiceAccountKey },
+  ) =>
+    readStoreWebhook(
+      await strictRpc('workspace_store_connection_create_google_play', {
+        p_workspace_id: workspaceId,
+        p_project_id: projectId,
+        p_package_name: googlePlay.package_name,
+        p_service_account: googlePlay.service_account,
       }),
     ),
   /** A new header value; the old one stops working. */

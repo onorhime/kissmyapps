@@ -17,6 +17,14 @@ export const attributionRevenueBackendFixture: Record<string, unknown> = {
         provider: 'adapty',
         connected: false,
       },
+      {
+        provider: 'app_store_server',
+        connected: false,
+      },
+      {
+        provider: 'google_play',
+        connected: false,
+      },
     ],
     last_7d: {
       payers: 0,
@@ -56,6 +64,14 @@ export const attributionRevenueBackendFixture: Record<string, unknown> = {
       },
       {
         provider: 'adapty',
+        connected: false,
+      },
+      {
+        provider: 'app_store_server',
+        connected: false,
+      },
+      {
+        provider: 'google_play',
         connected: false,
       },
     ],

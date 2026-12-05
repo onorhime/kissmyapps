@@ -460,7 +460,7 @@ select pg_temp.check(
     where n.nspname = 'kma_internal' and (p.proname like 'program\_store%' or p.proname = 'program_sale_basis'))
   and (select bool_and(p.prosecdef and p.proconfig @> array['search_path=""']) from pg_proc p
     where p.oid in ('public.record_program_store_event(jsonb)'::regprocedure, 'public.workspace_store_connections(uuid)'::regprocedure,
-      'public.workspace_store_connection_create(uuid,uuid,text)'::regprocedure,
+      'public.workspace_store_connection_create(uuid,uuid,text,text,integer)'::regprocedure,
       'public.workspace_store_connection_rotate(uuid)'::regprocedure, 'public.workspace_store_connection_remove(uuid)'::regprocedure)),
   'the console functions are for signed-in members, the webhook function for the service role, and no API role reads the tables or the helpers');
 
