@@ -136,8 +136,8 @@ Deno.test("a forwarded App Store payment becomes one plain call, read from Apple
     header_sha256: await sha256(HEADER_VALUE),
     provider: "app_store_server",
   }]);
-  // Project revenue reads RevenueCat and Adapty only.
-  assertEquals(f.revenueCalls, []);
+  // The same call is the project's revenue (attribution ROI).
+  assertEquals(f.revenueCalls, f.calls);
   assertEquals(f.logs, [{
     level: "info",
     worker: "program-store-webhook",
@@ -145,6 +145,7 @@ Deno.test("a forwarded App Store payment becomes one plain call, read from Apple
     request_id: f.logs[0].request_id,
     provider: "app_store_server",
     event_type: "renewal",
+    revenue: "recorded",
   }]);
   const written = JSON.stringify(f.logs);
   for (const item of [TOKEN, "speaksix-user-81", "A".repeat(43)]) {

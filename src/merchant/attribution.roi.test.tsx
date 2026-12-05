@@ -848,7 +848,9 @@ describe('Settings > Revenue', () => {
     expect(
       within(card).getByText('3 payments from your apps and website, 1 payment from RevenueCat.'),
     ).toBeInTheDocument()
-    expect(within(card).getByText(/RevenueCat is connected/)).toBeInTheDocument()
+    expect(
+      within(card).getByText(/RevenueCat is connected: App Store and Google Play purchases count/),
+    ).toBeInTheDocument()
     expect(within(card).getByText(/the latest from Nov 6, 2026/)).toBeInTheDocument()
     expect(
       within(card).getByText(
@@ -943,7 +945,7 @@ describe('Settings > Revenue', () => {
     ).toBeInTheDocument()
   })
 
-  it('points to Connections with no store tool, and warns of a currency without daily rates', async () => {
+  it('points to Connections with no store connected, and warns of a currency without daily rates', async () => {
     fake.state.handlers.attribution_revenue_setup = () => ({
       ...copy<object>(revenueBackend.revenue_setup_empty),
       currency: 'NGN',
@@ -951,7 +953,7 @@ describe('Settings > Revenue', () => {
     signedInAs('owner')
     window.location.hash = '#p/proj-1/attribution/settings'
     render(<MerchantApp />)
-    expect(await screen.findByText(/No store tool connected/)).toBeInTheDocument()
+    expect(await screen.findByText(/No store connected/)).toBeInTheDocument()
     const card = screen.getByRole('heading', { name: 'Revenue', level: 2 }).closest('section')!
     expect(within(card).getByRole('link', { name: 'Connections' })).toHaveAttribute(
       'href',

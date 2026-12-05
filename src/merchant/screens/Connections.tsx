@@ -6,7 +6,11 @@ import {
   analyticsDestinations,
   APP_STORE_FEES,
   BUNDLE_ID,
+  PACKAGE_NAME,
+  pushEndpoint,
+  readServiceAccountKey,
   STORE_PROVIDERS,
+  STORES_SENT,
   storeConnections,
 } from '../api'
 import type {
@@ -14,6 +18,7 @@ import type {
   AppStoreFee,
   DestinationRegion,
   Project,
+  ServiceAccountKey,
   StoreConnection,
   StoreConnections,
   StoreProvider,
@@ -589,6 +594,14 @@ const toolMessages: Record<string, Omit<ToolProblem, 'code'>> = {
     recovery: 'none',
   },
   invalid_store_fee: { message: 'Choose Apple’s commission: 15% or 30%.', recovery: 'none' },
+  invalid_package_name: {
+    message: 'Enter the app’s package name as Play Console shows it, such as com.example.app.',
+    recovery: 'none',
+  },
+  invalid_service_account: {
+    message: 'Choose the JSON key file of a Google Cloud service account.',
+    recovery: 'none',
+  },
   unauthorized: {
     message: 'Your session has expired. Sign in again to continue.',
     recovery: 'sign-in',
@@ -634,6 +647,7 @@ const toolNames: Record<StoreProvider, string> = {
   revenuecat: 'RevenueCat',
   adapty: 'Adapty',
   app_store_server: 'App Store (your server)',
+  google_play: 'Google Play',
 }
 
 /** What sends the purchases: the tool, or the merchant's own server. */
@@ -641,7 +655,11 @@ const senderNames: Record<StoreProvider, string> = {
   revenuecat: 'RevenueCat',
   adapty: 'Adapty',
   app_store_server: 'your server',
+  google_play: 'Google',
 }
+
+/** The stores, as people name them. */
+const storeNames = { app_store: 'App Store', play_store: 'Google Play' } as const
 
 /** Where each tool keeps its webhooks, in the words of its own dashboard. */
 const webhookPlace: Record<StoreProvider, string> = {
@@ -650,6 +668,8 @@ const webhookPlace: Record<StoreProvider, string> = {
   adapty: 'In Adapty, open App settings, then Integrations, then Webhooks.',
   app_store_server:
     'On your server, right after it checks an App Store purchase or refund, post Apple’s signed transaction as JSON: {"signed_transaction": "…", "app_user_id": "…"}, with your user ID for the buyer.',
+  google_play:
+    'In Google Cloud, create a Pub/Sub topic and let google-play-developer-notifications@system.gserviceaccount.com publish to it (Pub/Sub Publisher). Then add a push subscription to the topic.',
 }
 
 const toolAbout: Record<StoreProvider, string> = {
@@ -657,6 +677,8 @@ const toolAbout: Record<StoreProvider, string> = {
   adapty: 'Lets creators earn on App Store and Google Play purchases that Adapty reports.',
   app_store_server:
     'For apps without RevenueCat or Adapty: your server sends on each App Store purchase, and KissMyApps checks Apple’s signature itself.',
+  google_play:
+    'For apps without RevenueCat or Adapty: Google tells KissMyApps about each Google Play purchase, and KissMyApps reads the order from Google with your service account.',
 }
 
 /** "15%": Apple's commission as people say it. */
@@ -774,12 +796,15 @@ function StoreTools({
     setNotice({ provider, problem: described, again })
   }
 
-  const connect = async (provider: StoreProvider, projectId: string, appStore?: AppStoreSetup) => {
+  const connect = async (provider: StoreProvider, projectId: string, setup?: ConnectSetup) => {
     if (busy) return
     setNotice(undefined)
     setBusy({ kind: 'connect', provider })
     try {
-      const made = await storeConnections.create(workspaceId, projectId, provider, appStore)
+      const made =
+        setup && 'service_account' in setup
+          ? await storeConnections.createGooglePlay(workspaceId, projectId, setup)
+          : await storeConnections.create(workspaceId, projectId, provider, setup)
       await load(true)
       const key = made.connection?.id ?? `${provider}:${projectId}`
       setShown((current) => ({ ...current, [key]: made }))
@@ -788,7 +813,7 @@ function StoreTools({
         list?.projects.find((project) => project.id === projectId)?.name
       notify(`${toolNames[provider]} connected${name ? ` to ${name}` : ''}`)
     } catch (problem) {
-      await fail(provider, problem, 'connect', () => void connect(provider, projectId, appStore))
+      await fail(provider, problem, 'connect', () => void connect(provider, projectId, setup))
     } finally {
       setBusy(null)
     }
@@ -802,7 +827,9 @@ function StoreTools({
       const made = await storeConnections.rotate(connection.id)
       setShown((current) => ({ ...current, [connection.id]: made }))
       setConfirming(null)
-      notify('New header value made')
+      notify(
+        connection.provider === 'google_play' ? 'New push endpoint made' : 'New header value made',
+      )
       void load(true)
     } catch (problem) {
       setConfirming(null)
@@ -857,7 +884,7 @@ function StoreTools({
             void load()
           }}
           onSignIn={onSignIn}
-          onConnect={(projectId, appStore) => void connect(provider, projectId, appStore)}
+          onConnect={(projectId, setup) => void connect(provider, projectId, setup)}
           onRotate={(connection) => setConfirming({ kind: 'rotate', connection })}
           onRemove={(connection) => setConfirming({ kind: 'remove', connection })}
           onDone={done}
@@ -869,17 +896,23 @@ function StoreTools({
         onOpenChange={(open) => !open && !busy && setConfirming(null)}
         title={
           confirming?.kind === 'rotate'
-            ? 'Make a new header value?'
+            ? target?.provider === 'google_play'
+              ? 'Make a new push endpoint?'
+              : 'Make a new header value?'
             : `Remove ${tool} from ${target?.project_name ?? 'this app'}?`
         }
         description={
           confirming?.kind === 'rotate'
             ? target?.provider === 'app_store_server'
               ? 'The value your server sends now stops working at once. Put the new one on your server straight after, or purchases are not recorded until you do.'
-              : `The value ${tool} sends now stops working at once. Paste the new one in ${tool} straight after, or purchases are not recorded until you do.`
+              : target?.provider === 'google_play'
+                ? 'The endpoint your Pub/Sub subscription uses now stops working at once. Put the new one in the subscription straight after, or purchases are not recorded until you do.'
+                : `The value ${tool} sends now stops working at once. Paste the new one in ${tool} straight after, or purchases are not recorded until you do.`
             : target?.provider === 'app_store_server'
               ? `KissMyApps stops recording purchases ${sender} sends for ${target.project_name}. Sales already recorded stay. ${Sender} can stop sending them too.`
-              : `KissMyApps stops recording purchases ${tool} sends for ${target?.project_name ?? 'this app'}. Sales already recorded stay. Remove the webhook in ${tool} too.`
+              : target?.provider === 'google_play'
+                ? `KissMyApps stops recording Google Play purchases for ${target.project_name} and forgets the service account key. Sales already recorded stay. Delete the Pub/Sub subscription too.`
+                : `KissMyApps stops recording purchases ${tool} sends for ${target?.project_name ?? 'this app'}. Sales already recorded stay. Remove the webhook in ${tool} too.`
         }
       >
         <div className="mc-form-actions">
@@ -889,7 +922,11 @@ function StoreTools({
             disabled={Boolean(busy)}
             onClick={() => setConfirming(null)}
           >
-            {confirming?.kind === 'rotate' ? 'Keep the current value' : 'Keep connected'}
+            {confirming?.kind === 'rotate'
+              ? target?.provider === 'google_play'
+                ? 'Keep the current endpoint'
+                : 'Keep the current value'
+              : 'Keep connected'}
           </button>
           {confirming?.kind === 'rotate' ? (
             <button
@@ -898,7 +935,15 @@ function StoreTools({
               disabled={Boolean(busy)}
               onClick={() => target && void rotate(target)}
             >
-              {busy?.kind === 'rotate' ? <Busy>Making a new value</Busy> : 'Make a new value'}
+              {busy?.kind === 'rotate' ? (
+                <Busy>
+                  Making a new {target?.provider === 'google_play' ? 'endpoint' : 'value'}
+                </Busy>
+              ) : target?.provider === 'google_play' ? (
+                'Make a new endpoint'
+              ) : (
+                'Make a new value'
+              )}
             </button>
           ) : (
             <button
@@ -945,12 +990,13 @@ function StoreCard({
   now: number
   onRetryLoad: () => void
   onSignIn: () => void
-  onConnect: (projectId: string, appStore?: AppStoreSetup) => void
+  onConnect: (projectId: string, setup?: ConnectSetup) => void
   onRotate: (connection: StoreConnection) => void
   onRemove: (connection: StoreConnection) => void
   onDone: (key: string) => void
 }) {
   const name = toolNames[provider]
+  const all = list?.connections ?? []
   const headingId = `mc-p8-${provider}`
   const connections = (list?.connections ?? [])
     .filter((connection) => connection.provider === provider)
@@ -999,6 +1045,7 @@ function StoreCard({
             <StoreApp
               key={connection.id}
               connection={connection}
+              alsoSent={alsoSent(connection, all)}
               canManage={canManage}
               busy={busy}
               made={shown[connection.id]}
@@ -1046,6 +1093,27 @@ function StoreCard({
 
 /** The App Store connection's own fields: the app's bundle ID and Apple's commission. */
 type AppStoreSetup = { bundle_id: string; store_fee_bps: AppStoreFee }
+/** Google Play's own fields: the app's package name and the service account's key. */
+type GooglePlaySetup = { package_name: string; service_account: ServiceAccountKey }
+type ConnectSetup = AppStoreSetup | GooglePlaySetup
+
+/**
+ * The other connections of the same app that send purchases of a store this one sends too, with
+ * that store: each purchase still counts once, from whichever connection reports it first.
+ */
+type AlsoSent = { provider: StoreProvider; store: 'app_store' | 'play_store' } | null
+
+function alsoSent(connection: StoreConnection, all: StoreConnection[]): AlsoSent {
+  for (const other of all) {
+    if (other.project_id !== connection.project_id || other.provider === connection.provider)
+      continue
+    const store = STORES_SENT[connection.provider].find((item) =>
+      STORES_SENT[other.provider].includes(item),
+    )
+    if (store) return { provider: other.provider, store }
+  }
+  return null
+}
 
 /** Choosing the app a tool reports purchases for, and connecting it. */
 function ConnectApp({
@@ -1061,23 +1129,52 @@ function ConnectApp({
   first: boolean
   busy: boolean
   disabled: boolean
-  onConnect: (projectId: string, appStore?: AppStoreSetup) => void
+  onConnect: (projectId: string, setup?: ConnectSetup) => void
 }) {
   const id = useId()
   const [chosen, setChosen] = useState(projects[0]?.id ?? '')
   const [bundle, setBundle] = useState('')
   const [fee, setFee] = useState<AppStoreFee>(1500)
   const [bundleError, setBundleError] = useState<string>()
+  const [packageName, setPackageName] = useState('')
+  const [packageError, setPackageError] = useState<string>()
+  const [key, setKey] = useState<ServiceAccountKey | null>(null)
+  const [keyError, setKeyError] = useState<string>()
   const appStore = provider === 'app_store_server'
+  const googlePlay = provider === 'google_play'
+  // Only the email and private key of the file are kept, on this page, until connecting.
+  const chooseKey = async (file: File | undefined) => {
+    if (!file) return
+    const read = file.size <= 32 * 1024 ? readServiceAccountKey(await file.text()) : null
+    setKey(read)
+    setKeyError(
+      read
+        ? undefined
+        : 'That file is not a service account key. In Google Cloud, open the service account, then Keys, and add a key of type JSON.',
+    )
+  }
   // The app chosen may have just been connected, so the choice falls back to the first left.
   const value = projects.some((project) => project.id === chosen) ? chosen : (projects[0]?.id ?? '')
   return (
     <form
-      className="mc-p8-connect"
+      className={googlePlay ? 'mc-p8-connect is-stacked' : 'mc-p8-connect'}
       noValidate
       onSubmit={(event) => {
         event.preventDefault()
         if (!value) return
+        if (googlePlay) {
+          const typed = packageName.trim()
+          const packageProblem = PACKAGE_NAME.test(typed)
+            ? undefined
+            : 'Enter the app’s package name as Play Console shows it, such as com.example.app.'
+          const keyProblem = key
+            ? undefined
+            : 'Choose the JSON key file of the service account KissMyApps reads orders with.'
+          setPackageError(packageProblem)
+          setKeyError(keyProblem)
+          if (packageProblem || !key) return
+          return onConnect(value, { package_name: typed, service_account: key })
+        }
         if (!appStore) return onConnect(value)
         const typed = bundle.trim()
         if (!BUNDLE_ID.test(typed)) {
@@ -1136,6 +1233,66 @@ function ConnectApp({
           />
         </>
       )}
+      {googlePlay && (
+        <>
+          <div className={packageError ? 'mc-field has-error' : 'mc-field'}>
+            <label htmlFor={`${id}-package`}>Package name</label>
+            <input
+              id={`${id}-package`}
+              className="mc-mono"
+              value={packageName}
+              placeholder="com.example.app"
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              aria-invalid={packageError ? true : undefined}
+              aria-describedby={packageError ? `${id}-package-error` : undefined}
+              onChange={(event) => setPackageName(event.target.value)}
+            />
+            {packageError && (
+              <p id={`${id}-package-error`} className="mc-field-error">
+                {packageError}
+              </p>
+            )}
+          </div>
+          <div className="mc-p8-key">
+            <span className="mc-p8-key-label" id={`${id}-key-label`}>
+              Service account key
+            </span>
+            <label className="mc-btn mc-btn-secondary mc-at3-file">
+              <input
+                type="file"
+                accept=".json,application/json"
+                className="sr-only"
+                aria-labelledby={`${id}-key-label`}
+                aria-describedby={keyError ? `${id}-key-error` : `${id}-key-hint`}
+                onChange={(event) => {
+                  const file = event.target.files?.[0]
+                  // Choosing the same file again must still count as a choice.
+                  event.target.value = ''
+                  void chooseKey(file)
+                }}
+              />
+              {key ? 'Choose another file' : 'Choose the JSON file'}
+            </label>
+            {keyError ? (
+              <p id={`${id}-key-error`} className="mc-field-error">
+                {keyError}
+              </p>
+            ) : (
+              <p id={`${id}-key-hint`} className="mc-field-hint">
+                {key ? (
+                  <>
+                    Service account <span className="mc-mono">{key.client_email}</span>
+                  </>
+                ) : (
+                  'From Google Cloud: the service account’s Keys, a key of type JSON.'
+                )}
+              </p>
+            )}
+          </div>
+        </>
+      )}
       <button
         type="submit"
         className={first ? 'mc-btn mc-btn-primary' : 'mc-btn mc-btn-secondary'}
@@ -1145,6 +1302,8 @@ function ConnectApp({
           <Busy>Connecting</Busy>
         ) : appStore ? (
           'Connect the App Store'
+        ) : googlePlay ? (
+          'Connect Google Play'
         ) : (
           `Connect ${toolNames[provider]}`
         )}
@@ -1156,6 +1315,7 @@ function ConnectApp({
 /** One app a tool is connected to: what arrived lately, and the two things that can be done. */
 function StoreApp({
   connection,
+  alsoSent,
   canManage,
   busy,
   made,
@@ -1165,6 +1325,7 @@ function StoreApp({
   onDone,
 }: {
   connection: StoreConnection
+  alsoSent: AlsoSent
   canManage: boolean
   busy: StoreBusy
   made: StoreWebhook | undefined
@@ -1200,7 +1361,13 @@ function StoreApp({
               disabled={Boolean(busy)}
               onClick={onRotate}
             >
-              {working && busy?.kind === 'rotate' ? <Busy>Making</Busy> : 'New header value'}
+              {working && busy?.kind === 'rotate' ? (
+                <Busy>Making</Busy>
+              ) : connection.provider === 'google_play' ? (
+                'New endpoint'
+              ) : (
+                'New header value'
+              )}
             </button>
             <button
               type="button"
@@ -1240,8 +1407,39 @@ function StoreApp({
             <dd className="mc-num">{feePercent(connection.store_fee_bps)}</dd>
           </div>
         )}
+        {connection.package_name && (
+          <div>
+            <dt>Package name</dt>
+            <dd className="mc-mono">{connection.package_name}</dd>
+          </div>
+        )}
+        {connection.client_email && (
+          <div>
+            <dt>Service account</dt>
+            <dd className="mc-mono">{connection.client_email}</dd>
+          </div>
+        )}
       </dl>
-      {!made && connection.webhook_url && (
+      {connection.problem === 'access_denied' && (
+        <p className="mc-error-note mc-conn-problem mc-p8-problem" role="status">
+          <TriangleAlert size={16} aria-hidden="true" />
+          <span>
+            Google refused the service account, so purchases wait. In Play Console, open Users and
+            permissions and give {connection.client_email ?? 'it'} these permissions: View app
+            information, View financial data, and Manage orders and subscriptions. New permissions
+            can take up to a day to work, and Pub/Sub keeps sending waiting purchases for 7 days.
+          </span>
+        </p>
+      )}
+      {alsoSent && (
+        <p className="mc-conn-note mc-p8-last-error">
+          {toolNames[alsoSent.provider]} also sends this app’s {storeNames[alsoSent.store]}{' '}
+          purchases. Each purchase counts once, from whichever reports it first. Remove one when you
+          are done moving.
+        </p>
+      )}
+      {/* Google Play's endpoint is useless without its token, which is shown once. */}
+      {!made && connection.webhook_url && connection.provider !== 'google_play' && (
         <div className="mc-p8-address">
           <span>Webhook address</span>
           <CopyLine value={connection.webhook_url} label="webhook address" />
@@ -1270,6 +1468,48 @@ function WebhookSetup({
   useEffect(() => {
     box.current?.focus()
   }, [made.header_value])
+  if (provider === 'google_play') {
+    const email = made.connection?.client_email
+    return (
+      <div
+        className="mc-p8-setup"
+        role="region"
+        aria-labelledby={headingId}
+        tabIndex={-1}
+        ref={box}
+      >
+        <h3 id={headingId}>Send Google Play notifications to KissMyApps</h3>
+        <ol>
+          <li>
+            In Play Console, open Users and permissions and invite{' '}
+            {email ? <span className="mc-mono">{email}</span> : 'the service account'} with these
+            permissions for the app: View app information, View financial data, and Manage orders
+            and subscriptions.
+          </li>
+          <li>{webhookPlace.google_play}</li>
+          <li>
+            <span>
+              Use this as the subscription’s endpoint URL, with Push as the delivery type.
+            </span>
+            <CopyLine value={pushEndpoint(made)} label="push endpoint" />
+          </li>
+          <li>
+            In Play Console, open Monetization setup, enter the topic under Real-time developer
+            notifications, choose to get all notifications, and send a test notification.
+          </li>
+        </ol>
+        <p className="mc-p8-once">
+          <TriangleAlert size={16} aria-hidden="true" />
+          <span>This endpoint will not be shown again. Copy it now.</span>
+        </p>
+        <div>
+          <button type="button" className="mc-btn mc-btn-secondary" onClick={onDone}>
+            I have added it
+          </button>
+        </div>
+      </div>
+    )
+  }
   return (
     <div className="mc-p8-setup" role="region" aria-labelledby={headingId} tabIndex={-1} ref={box}>
       <h3 id={headingId}>

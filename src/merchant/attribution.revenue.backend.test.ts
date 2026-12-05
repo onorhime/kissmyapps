@@ -56,11 +56,13 @@ describe('revenue setup readers and the real backend answers', () => {
     expect(setup.rates_day).toBe('2026-11-06')
   })
 
-  it('reads both store tools, with the one this project connected', () => {
+  it('reads every store connection, with the one this project connected', () => {
     const setup = readRevenueSetup(copy(backend.revenue_setup))
     expect(setup.stores).toEqual([
       { provider: 'revenuecat', connected: true },
       { provider: 'adapty', connected: false },
+      { provider: 'app_store_server', connected: false },
+      { provider: 'google_play', connected: false },
     ])
   })
 
@@ -71,6 +73,8 @@ describe('revenue setup readers and the real backend answers', () => {
       stores: [
         { provider: 'revenuecat', connected: false },
         { provider: 'adapty', connected: false },
+        { provider: 'app_store_server', connected: false },
+        { provider: 'google_play', connected: false },
       ],
       last_7d: { payments: 0, refunds: 0, payers: 0, revenue: 0, unconverted: 0 },
       last_received_at: null,

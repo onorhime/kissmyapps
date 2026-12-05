@@ -261,7 +261,8 @@ select public.analytics_bootstrap();
 select pg_temp.keep('setup_empty', pg_temp.setup('analyst', 'shop'));
 select pg_temp.capture('revenue_setup_empty', pg_temp.j('setup_empty'));
 select pg_temp.check(pg_temp.j('setup_empty') - 'rates_day' = '{"currency": "USD", "events": [],
-    "stores": [{"provider": "revenuecat", "connected": false}, {"provider": "adapty", "connected": false}],
+    "stores": [{"provider": "revenuecat", "connected": false}, {"provider": "adapty", "connected": false},
+      {"provider": "app_store_server", "connected": false}, {"provider": "google_play", "connected": false}],
     "last_7d": {"payments": 0, "refunds": 0, "payers": 0, "revenue": 0, "unconverted": 0},
     "last_received_at": null, "last_development_at": null, "by_origin": [], "skipped_7d": []}'::jsonb
   and pg_temp.j('setup_empty')->>'rates_day' = '2026-11-03',
@@ -628,7 +629,8 @@ select pg_temp.capture('revenue_setup', pg_temp.j('setup'));
 select pg_temp.check(pg_temp.j('setup') - 'last_received_at' - 'last_development_at' - 'rates_day' = '{"currency": "USD",
     "events": [{"event": "order_paid", "amount_property": "value", "unit": "major", "currency_property": "currency", "currency": null},
       {"event": "coins_bought", "amount_property": "price_cents", "unit": "minor", "currency_property": null, "currency": "USD"}],
-    "stores": [{"provider": "revenuecat", "connected": true}, {"provider": "adapty", "connected": false}],
+    "stores": [{"provider": "revenuecat", "connected": true}, {"provider": "adapty", "connected": false},
+      {"provider": "app_store_server", "connected": false}, {"provider": "google_play", "connected": false}],
     "last_7d": {"payments": 4, "refunds": 1, "payers": 3, "revenue": 34.38, "unconverted": 1},
     "by_origin": [{"origin": "event", "payments": 3}, {"origin": "store", "payments": 1}],
     "skipped_7d": [{"reason": "bad_amount", "events": 2}, {"reason": "no_currency", "events": 1}]}'::jsonb,

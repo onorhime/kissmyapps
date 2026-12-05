@@ -126,7 +126,7 @@ async function openConnections(role: Role, table: Record<string, unknown>, proje
   return userEvent.setup()
 }
 
-type Tool = 'RevenueCat' | 'Adapty' | 'App Store (your server)'
+type Tool = 'RevenueCat' | 'Adapty' | 'App Store (your server)' | 'Google Play'
 const card = (name: Tool | 'Amplitude') => screen.getByRole('region', { name })
 const app = (tool: Tool, name: string) =>
   within(within(card(tool)).getByRole('list', { name: `Apps connected to ${tool}` }))
@@ -460,6 +460,166 @@ describe('The App Store, sent by the merchant’s own server', () => {
     })
     expect(dialog).toHaveTextContent(
       'KissMyApps stops recording purchases your server sends for SpeakSix. Sales already recorded stay. Your server can stop sending them too.',
+    )
+  })
+})
+
+describe('Google Play, straight from Google', () => {
+  const listed = () => fixture('workspace_store_connections.google_play')
+  const APP = listed().connections[0].project_id as string
+  /** The list before Google Play was connected: RevenueCat only. */
+  const before = () => {
+    const list = listed()
+    return { ...list, connections: list.connections.filter((row) => row.provider === 'revenuecat') }
+  }
+  /** A service account key file as Google Cloud downloads it; the key is a made-up placeholder. */
+  const keyFile = (fields: Record<string, unknown> = {}) => {
+    const dashes = '-'.repeat(5)
+    const body = JSON.stringify({
+      type: 'service_account',
+      project_id: 'speaksix-play',
+      private_key_id: 'a'.repeat(40),
+      private_key:
+        `${dashes}BEGIN PRIVATE KEY${dashes}\n${'A'.repeat(64)}\n`.repeat(1) +
+        `${'A'.repeat(64)}\n`.repeat(4) +
+        `${dashes}END PRIVATE KEY${dashes}\n`,
+      client_email: 'kma-play@speaksix-play.iam.gserviceaccount.com',
+      client_id: '100000000000000000001',
+      ...fields,
+    })
+    return new File([body], 'speaksix-play-1a2b3c.json', { type: 'application/json' })
+  }
+
+  it('shows the package name, the service account, Google’s refusal and the other sender', async () => {
+    await openConnections('owner', {
+      workspace_store_connections: listed(),
+      analytics_destinations_get: destinations('analytics_destinations_get.none'),
+    })
+    const speaksix = await waitFor(() => app('Google Play', 'SpeakSix'))
+    expect(speaksix).toHaveTextContent('Package namecom.speaksix.app')
+    expect(speaksix).toHaveTextContent(
+      'Service accountkma-play@speaksix-play.iam.gserviceaccount.com',
+    )
+    expect(speaksix).toHaveTextContent('Google refused the service account, so purchases wait.')
+    expect(speaksix).toHaveTextContent(
+      'RevenueCat also sends this app’s Google Play purchases. Each purchase counts once',
+    )
+    expect(within(speaksix).getByRole('button', { name: 'New endpoint' })).toBeEnabled()
+    // The endpoint is nothing without its token, which was shown once.
+    expect(speaksix).not.toHaveTextContent('Webhook address')
+    expect(app('RevenueCat', 'SpeakSix')).toHaveTextContent(
+      'Google Play also sends this app’s Google Play purchases.',
+    )
+    expect(card('Google Play')).toHaveTextContent('For apps without RevenueCat or Adapty')
+  })
+
+  it('asks for the package name and the key file, then shows the push endpoint once', async () => {
+    const user = await openConnections('owner', {
+      workspace_store_connections: before(),
+      workspace_store_connection_create_google_play: fixture(
+        'workspace_store_connection_create.google_play',
+      ),
+      analytics_destinations_get: destinations('analytics_destinations_get.none'),
+    })
+    const google = await waitFor(() => card('Google Play'))
+    const connect = await within(google).findByRole('button', { name: 'Connect Google Play' })
+    expect(within(card('RevenueCat')).queryByLabelText('Package name')).toBeNull()
+
+    await user.type(within(google).getByLabelText('Package name'), 'speaksix')
+    await user.click(connect)
+    expect(within(google).getByLabelText('Package name')).toHaveAccessibleDescription(
+      'Enter the app’s package name as Play Console shows it, such as com.example.app.',
+    )
+    expect(google).toHaveTextContent(
+      'Choose the JSON key file of the service account KissMyApps reads orders with.',
+    )
+
+    const picker = within(google).getByLabelText('Service account key')
+    await user.upload(picker, keyFile({ type: 'authorized_user' }))
+    expect(
+      await within(google).findByText(/That file is not a service account key/),
+    ).toBeInTheDocument()
+    await user.upload(picker, keyFile())
+    expect(
+      await within(google).findByText('kma-play@speaksix-play.iam.gserviceaccount.com'),
+    ).toBeInTheDocument()
+    await user.clear(within(google).getByLabelText('Package name'))
+    await user.type(within(google).getByLabelText('Package name'), ' com.speaksix.app ')
+    expect(sent('workspace_store_connection_create_google_play')).toEqual([])
+    await user.click(connect)
+
+    const setup = await within(google).findByRole('region', {
+      name: 'Send Google Play notifications to KissMyApps',
+    })
+    const [call] = sent('workspace_store_connection_create_google_play')
+    expect(call).toMatchObject({
+      p_workspace_id: 'ws-1',
+      p_project_id: APP,
+      p_package_name: 'com.speaksix.app',
+      p_service_account: {
+        type: 'service_account',
+        client_email: 'kma-play@speaksix-play.iam.gserviceaccount.com',
+      },
+    })
+    // Only what signing in needs leaves the page.
+    expect(Object.keys(call.p_service_account as object).sort()).toEqual([
+      'client_email',
+      'private_key',
+      'type',
+    ])
+    expect(setup).toHaveTextContent(
+      'invite kma-play@speaksix-play.iam.gserviceaccount.com with these permissions',
+    )
+    expect(setup).toHaveTextContent(
+      'google-play-developer-notifications@system.gserviceaccount.com',
+    )
+    expect(
+      within(setup).getByText(
+        `https://mmyruzjemjecqyivhrgr.supabase.co/functions/v1/program-store-webhook/google_play?token=${'K'.repeat(43)}`,
+      ),
+    ).toBeInTheDocument()
+    expect(setup).toHaveTextContent('This endpoint will not be shown again.')
+    expect(await screen.findByText('Google Play connected to SpeakSix')).toBeInTheDocument()
+  })
+
+  it('says the key the database refused, in the card', async () => {
+    const user = await openConnections('owner', {
+      workspace_store_connections: before(),
+      workspace_store_connection_create_google_play: {
+        refused: true,
+        code: '22023',
+        details: 'invalid_service_account',
+      },
+      analytics_destinations_get: destinations('analytics_destinations_get.none'),
+    })
+    const google = await waitFor(() => card('Google Play'))
+    await user.type(await within(google).findByLabelText('Package name'), 'com.speaksix.app')
+    await user.upload(within(google).getByLabelText('Service account key'), keyFile())
+    await within(google).findByText('kma-play@speaksix-play.iam.gserviceaccount.com')
+    await user.click(within(google).getByRole('button', { name: 'Connect Google Play' }))
+    expect(
+      await within(google).findByText(
+        'Choose the JSON key file of a Google Cloud service account.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('words a new endpoint and the removal for Pub/Sub', async () => {
+    const user = await openConnections('owner', {
+      workspace_store_connections: listed(),
+      analytics_destinations_get: destinations('analytics_destinations_get.none'),
+    })
+    const speaksix = await waitFor(() => app('Google Play', 'SpeakSix'))
+    await user.click(within(speaksix).getByRole('button', { name: 'New endpoint' }))
+    const rotate = await screen.findByRole('dialog', { name: 'Make a new push endpoint?' })
+    expect(rotate).toHaveTextContent(
+      'The endpoint your Pub/Sub subscription uses now stops working',
+    )
+    await user.click(within(rotate).getByRole('button', { name: 'Keep the current endpoint' }))
+    await user.click(within(speaksix).getByRole('button', { name: 'Remove' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Remove Google Play from SpeakSix?' })
+    expect(dialog).toHaveTextContent(
+      'KissMyApps stops recording Google Play purchases for SpeakSix and forgets the service account key. Sales already recorded stay. Delete the Pub/Sub subscription too.',
     )
   })
 })

@@ -1,16 +1,19 @@
 // RevenueCat and Adapty webhooks for in-app subscriptions (affiliate Phase 8),
-// and App Store purchases sent by the merchant's own server.
+// App Store purchases sent by the merchant's own server, and Google Play's
+// notifications.
 //
-// POST /functions/v1/program-store-webhook/revenuecat, /adapty and
-// /app_store_server. The merchant
+// POST /functions/v1/program-store-webhook/revenuecat, /adapty,
+// /app_store_server and /google_play. The merchant
 // pastes the address and an Authorization header value the console showed once
-// into the tool's webhook settings. This function never sees that value again
+// into the tool's webhook settings. Google's Pub/Sub push cannot add a header,
+// so for Google Play the value after "Bearer " comes in the address as
+// ?token=<value> and is hashed as "Bearer <value>". This function never sees that value again
 // in clear: it hashes the header of each call (SHA-256) and the database looks
 // the connection up by the hash. The tool's body is turned into one plain shape
 // and handed to record_program_store_event, which stores the call once per
 // event ID and turns a purchase into a program sale when it can find the
 // creator. Right after that call succeeds, the same body goes to
-// attribution_store_revenue, which records the payment as the project's
+// attribution_store_revenue (every connection), which records the payment as the project's
 // revenue (attribution ROI); its failure is logged and never changes the answer
 // the tool gets. Nothing else of the body is kept or logged: no app user ID,
 // alias, email, device or attribution data leaves this function except the app
@@ -44,8 +47,15 @@
 //     transactionReason, inAppOwnershipType, appAccountToken, revocationDate.
 //     A transaction with revocationDate is a refund. Apple sends no tax or
 //     commission figures, so the database takes off the commission the
-//     merchant chose (15% or 30%). Revenue for attribution ROI is not recorded
-//     for this route yet.
+//     merchant chose (15% or 30%).
+//   Google Play (google_play.ts, google.ts): the body is Pub/Sub's push of a
+//     Real-time developer notification. The connection's package name and
+//     service account key come from program_store_google_access; the purchase
+//     and its order are read from Google's Play Developer API with that key,
+//     never from the notification. When Google refuses the key the connection
+//     is marked (program_store_google_problem) and the call answered 503, so
+//     Pub/Sub sends it again; a purchase token Google does not know is answered
+//     200 and ignored, since sending it again cannot help.
 import { DatabaseBoundaryError, RequestError } from "../_shared/errors.ts";
 import { bytesToHex } from "../_shared/crypto.ts";
 import {
@@ -58,8 +68,21 @@ import {
 } from "../_shared/http.ts";
 import { serviceClient } from "../_shared/supabase.ts";
 import { isPlainObject } from "../_shared/validation.ts";
+import {
+  currencyCode,
+  epochSeconds,
+  finite,
+  text,
+  toMinor,
+} from "./normalize.ts";
 import { AppleSignatureError, verifyAppleJws } from "./apple.ts";
 import type { AppleVerifyOptions } from "./apple.ts";
+import { GoogleApiError, GooglePlayApi } from "./google.ts";
+import type { GoogleOptions, GoogleServiceAccount } from "./google.ts";
+import { normalizeGooglePlay, readPubSubPush } from "./google_play.ts";
+import type { GoogleReader } from "./google_play.ts";
+
+export { epochSeconds, toMinor };
 
 const WORKER = "program-store-webhook";
 const MAXIMUM_BODY_BYTES = 256 * 1024;
@@ -68,7 +91,11 @@ const MAXIMUM_ALIASES = 20;
 
 type Json = Record<string, unknown>;
 
-export type StoreProvider = "revenuecat" | "adapty" | "app_store_server";
+export type StoreProvider =
+  | "revenuecat"
+  | "adapty"
+  | "app_store_server"
+  | "google_play";
 export type StoreEventType =
   | "initial_purchase"
   | "renewal"
@@ -108,8 +135,15 @@ export interface StoreEventCall extends NormalizedStoreEvent {
   provider: StoreProvider;
   /** App Store sent by the merchant's server: the app the transaction is for. */
   bundle_id?: string;
-  /** App Store sent by the merchant's server: when the subscription started, epoch seconds. */
+  /** App Store sent by the merchant's server, Google Play: when the subscription started, epoch seconds. */
   started_at?: number | null;
+  /** Google Play: the app the order is for. */
+  package_name?: string;
+}
+
+/** A Google Play connection's app and service account, from program_store_google_access. */
+export interface GoogleAccess extends GoogleServiceAccount {
+  package_name: string;
 }
 
 export interface ProgramStoreLogEntry {
@@ -144,98 +178,26 @@ export interface ProgramStoreWebhookDependencies {
   record: (call: StoreEventCall) => Promise<unknown>;
   /** The same call for the project's revenue, after record succeeded. */
   revenue: (call: StoreEventCall) => Promise<unknown>;
+  /** Google Play: the connection's app and key, by the hash of "Bearer <token>". */
+  googleAccess: (headerSha256: string) => Promise<GoogleAccess>;
+  /** Google Play: says on the connection that Google refused its key. */
+  googleProblem: (
+    headerSha256: string,
+    problem: "access_denied",
+  ) => Promise<void>;
+  /** Google's API for one connection; Google's servers unless a test says otherwise. */
+  googleReader: (access: GoogleAccess) => GoogleReader;
   log: (entry: ProgramStoreLogEntry) => void;
 }
 
-/** Digits after the decimal point, ISO 4217; every other currency has two. */
-const MINOR_EXPONENT: Readonly<Record<string, number>> = {
-  BIF: 0,
-  CLP: 0,
-  DJF: 0,
-  GNF: 0,
-  ISK: 0,
-  JPY: 0,
-  KMF: 0,
-  KRW: 0,
-  PYG: 0,
-  RWF: 0,
-  UGX: 0,
-  UYI: 0,
-  VND: 0,
-  VUV: 0,
-  XAF: 0,
-  XOF: 0,
-  XPF: 0,
-  BHD: 3,
-  IQD: 3,
-  JOD: 3,
-  KWD: 3,
-  LYD: 3,
-  OMR: 3,
-  TND: 3,
-};
-
 function invalidEvent(): never {
   throw new RequestError(400, "invalid_event", "Invalid provider event.");
-}
-
-/** A string of 1 to 200 characters without control characters, else null. */
-function text(value: unknown): string | null {
-  if (typeof value !== "string" || value.length < 1 || value.length > 200) {
-    return null;
-  }
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return null;
-  }
-  return value;
-}
-
-function finite(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 /** A share of the price from 0 to 1, else null. */
 function share(value: unknown): number | null {
   const number = finite(value);
   return number !== null && number >= 0 && number <= 1 ? number : null;
-}
-
-function currencyCode(value: unknown): string | null {
-  return typeof value === "string" && /^[A-Za-z]{3}$/.test(value)
-    ? value.toUpperCase()
-    : null;
-}
-
-/** A decimal price in minor units of its currency, its sign dropped. */
-export function toMinor(
-  value: unknown,
-  currency: string | null,
-): number | null {
-  const number = finite(value);
-  if (number === null || currency === null) return null;
-  const minor = Math.round(
-    Math.abs(number) * 10 ** (MINOR_EXPONENT[currency] ?? 2),
-  );
-  return Number.isSafeInteger(minor) ? minor : null;
-}
-
-/** ISO 8601 as Adapty writes it (2024-11-15T10:45:36.181000+0000), in epoch seconds. */
-export function epochSeconds(value: unknown): number | null {
-  if (typeof value !== "string") return null;
-  const match =
-    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:?\d{2})?$/
-      .exec(value);
-  if (!match) return null;
-  const [, y, mo, d, h, mi, s, zone] = match;
-  let offsetMinutes = 0;
-  if (zone && zone !== "Z") {
-    const digits = zone.replace(":", "");
-    offsetMinutes = (digits[0] === "-" ? -1 : 1) *
-      (Number(digits.slice(1, 3)) * 60 + Number(digits.slice(3, 5)));
-  }
-  const ms = Date.UTC(+y, +mo - 1, +d, +h, +mi, +s) - offsetMinutes * 60_000;
-  return Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : null;
 }
 
 function aliasList(appUserId: string | null, values: unknown[]): string[] {
@@ -535,15 +497,46 @@ async function sha256Hex(value: string): Promise<string> {
 function providerOf(url: string): StoreProvider | null {
   const last = new URL(url).pathname.split("/").filter(Boolean).pop();
   return last === "revenuecat" || last === "adapty" ||
-      last === "app_store_server"
+      last === "app_store_server" || last === "google_play"
     ? last
     : null;
 }
 
-function defaults(): ProgramStoreWebhookDependencies {
+/** The access program_store_google_access answers, or a boundary error. */
+function readGoogleAccess(value: unknown): GoogleAccess {
+  if (
+    !isPlainObject(value) || typeof value.package_name !== "string" ||
+    typeof value.client_email !== "string" ||
+    typeof value.private_key !== "string"
+  ) throw new DatabaseBoundaryError();
+  return {
+    package_name: value.package_name,
+    client_email: value.client_email,
+    private_key: value.private_key,
+  };
+}
+
+function defaults(google: GoogleOptions = {}): ProgramStoreWebhookDependencies {
   return {
     enabled: () => Deno.env.get("PROGRAM_STORE_WEBHOOK_ENABLED") === "true",
     apple: {},
+    googleAccess: async (headerSha256) => {
+      const { data, error } = await serviceClient().rpc(
+        "program_store_google_access",
+        { p_header_sha256: headerSha256 },
+      );
+      if (error) throw new DatabaseBoundaryError(error.code);
+      return readGoogleAccess(data);
+    },
+    googleProblem: async (headerSha256, problem) => {
+      const { error } = await serviceClient().rpc(
+        "program_store_google_problem",
+        { p_header_sha256: headerSha256, p_problem: problem },
+      );
+      if (error) throw new DatabaseBoundaryError(error.code);
+    },
+    googleReader: (access) =>
+      new GooglePlayApi(access.package_name, access, google),
     log: (entry) => console.log(JSON.stringify(entry)),
     record: async (call) => {
       const { data, error } = await serviceClient().rpc(
@@ -572,10 +565,31 @@ function databaseCode(error: unknown): string | undefined {
   return code && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
 }
 
+/**
+ * Google Play's connection value: Pub/Sub cannot send a header, so the token is
+ * in the address, hashed as the header value "Bearer <token>" would be.
+ */
+function googleAuthorization(url: string): string {
+  const token = new URL(url).searchParams.get("token") ?? "";
+  if (token === "") return "";
+  if (!/^[A-Za-z0-9_-]{16,128}$/.test(token)) {
+    throw new RequestError(
+      401,
+      "unknown_connection",
+      "Provider authentication failed.",
+    );
+  }
+  return `Bearer ${token}`;
+}
+
 export function createProgramStoreWebhook(
   overrides: Partial<ProgramStoreWebhookDependencies> = {},
+  google: GoogleOptions = {},
 ) {
-  const deps: ProgramStoreWebhookDependencies = { ...defaults(), ...overrides };
+  const deps: ProgramStoreWebhookDependencies = {
+    ...defaults(google),
+    ...overrides,
+  };
   return async (request: Request): Promise<Response> => {
     const rid = requestId(request);
     // Only values that passed their checks are ever logged.
@@ -643,7 +657,9 @@ export function createProgramStoreWebhook(
         throw new RequestError(404, "unknown_provider", "Unknown provider.");
       }
       seen.provider = provider;
-      const authorization = request.headers.get("authorization")?.trim() ?? "";
+      const authorization = provider === "google_play"
+        ? googleAuthorization(request.url)
+        : request.headers.get("authorization")?.trim() ?? "";
       if (authorization === "") {
         throw new RequestError(
           401,
@@ -674,8 +690,47 @@ export function createProgramStoreWebhook(
       if (provider === "adapty" && Object.keys(body).length === 0) {
         return answer("verification", { verified: true });
       }
+      const headerSha256 = await sha256Hex(authorization);
       let event: NormalizedStoreEvent;
-      if (provider === "app_store_server") {
+      if (provider === "google_play") {
+        const push = readPubSubPush(body);
+        const access = await deps.googleAccess(headerSha256);
+        // Another app's notification on this subscription: sending it again cannot help.
+        if (push.package_name !== access.package_name) {
+          return answer("ignored_wrong_app", {
+            outcome: "ignored",
+            reason: "wrong_app",
+          });
+        }
+        try {
+          event = await normalizeGooglePlay(push, deps.googleReader(access));
+        } catch (caught) {
+          if (!(caught instanceof GoogleApiError)) throw caught;
+          if (caught.failure === "not_found") {
+            return answer("ignored_not_found", {
+              outcome: "ignored",
+              reason: "not_found",
+            });
+          }
+          if (caught.failure === "access_denied") {
+            try {
+              await deps.googleProblem(headerSha256, "access_denied");
+            } catch {
+              // The console misses the note this time; the answer stays the same.
+            }
+            throw new RequestError(
+              503,
+              "google_access_denied",
+              "Google refused the service account.",
+            );
+          }
+          throw new RequestError(
+            503,
+            "google_unavailable",
+            "Google could not be reached.",
+          );
+        }
+      } else if (provider === "app_store_server") {
         let signed: Json;
         try {
           signed = await verifyAppleJws(body.signed_transaction, deps.apple);
@@ -696,7 +751,7 @@ export function createProgramStoreWebhook(
       seen.event_type = event.type;
       const call: StoreEventCall = {
         ...event,
-        header_sha256: await sha256Hex(authorization),
+        header_sha256: headerSha256,
         provider,
       };
       const outcome: unknown = await deps.record(call);
@@ -704,10 +759,7 @@ export function createProgramStoreWebhook(
         !isPlainObject(outcome) || typeof outcome.outcome !== "string" ||
         typeof outcome.duplicate !== "boolean"
       ) throw new DatabaseBoundaryError();
-      // Project revenue (attribution ROI) reads RevenueCat and Adapty only for now.
-      const revenue = provider === "app_store_server"
-        ? undefined
-        : await recordRevenue(call);
+      const revenue = await recordRevenue(call);
       return answer(outcome.duplicate ? "duplicate" : outcome.outcome, {
         outcome: outcome.outcome,
         duplicate: outcome.duplicate,

@@ -7498,6 +7498,31 @@ ul.mc-panel.mc-crt-list > li:first-child {
 .mc-p8-connect > .mc-btn {
   height: 40px;
 }
+/* Google Play asks for more, so its fields stand one under the other. */
+.mc-p8-connect.is-stacked {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.mc-p8-connect.is-stacked > .mc-field,
+.mc-p8-connect.is-stacked > .mc-p8-key {
+  flex: none;
+  width: min(420px, 100%);
+}
+.mc-p8-key {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.mc-p8-key-label {
+  font-size: 14px;
+  font-weight: 500;
+}
+.mc-p8-key .mc-field-hint,
+.mc-p8-key .mc-field-error {
+  overflow-wrap: anywhere;
+}
 .mc-p8-picker {
   max-width: 300px;
   margin-top: 16px;

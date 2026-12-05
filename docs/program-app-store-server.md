@@ -77,7 +77,11 @@ Apple's transaction gives the price but no tax and no commission figures.
 - **Rates per product**: the store product ID (`com.speaksix.monthly`) is matched against the
   program's product codes (see `docs/program-product-rates.md`).
 
-Project revenue for attribution ROI is not recorded from this connection yet.
+Since `20261205100000_program_google_play.sql`, each production payment and refund is also the
+project's revenue for attribution ROI, like a RevenueCat or Adapty payment. When RevenueCat or
+Adapty also reports the app's App Store purchases (while moving from one to the other), each
+transaction is still one sale and one revenue row: the first report makes it, the other is noted
+as `ignored_other_sender`. See `docs/program-google-play.md`.
 
 ## What ships
 
