@@ -19,7 +19,7 @@ const URL_BASE = "https://functions.example/functions/v1/program-store-webhook";
 const HEADER_VALUE = "Bearer " + "A".repeat(43);
 const PURCHASED_MS = Date.parse("2026-11-13T11:30:00.123Z");
 const STARTED_MS = Date.parse("2026-11-06T09:00:00.000Z");
-const TOKEN = "7a1c1f4e-6c70-4b1f-9a55-2f0b1e2d3c4b";
+const TOKEN = "aaaaaaaa-0000-4000-8000-000000000081";
 
 /** A JWSTransactionDecodedPayload shaped like Apple's documented sample. */
 function transaction(fields: Json = {}): Json {
