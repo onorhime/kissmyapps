@@ -2,6 +2,7 @@ package com.kissmyapps.flutter;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
@@ -91,6 +92,9 @@ public final class KissMyAppsPlugin implements FlutterPlugin, MethodChannel.Meth
                 } catch (Exception error) {
                     result.error("info", error.getMessage(), null);
                 }
+                break;
+            case "onScreen":
+                result.success(onScreen());
                 break;
             case "releaseBackground":
                 // Android keeps the process running after the app leaves the screen.
@@ -284,8 +288,20 @@ public final class KissMyAppsPlugin implements FlutterPlugin, MethodChannel.Meth
 
     // Device ---------------------------------------------------------------------------------
 
+    /**
+     * Whether the app is on screen: its process is the foreground or a visible one. A process
+     * kept alive by a foreground service (location, music) while the app is away is not.
+     */
+    private boolean onScreen() {
+        ActivityManager.RunningAppProcessInfo process = new ActivityManager.RunningAppProcessInfo();
+        ActivityManager.getMyMemoryState(process);
+        return process.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+                || process.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE;
+    }
+
     private Map<String, Object> info() {
         Map<String, Object> info = new HashMap<>();
+        info.put("onScreen", onScreen());
         Resources resources = context.getResources();
         DisplayMetrics metrics = resources.getDisplayMetrics();
         info.put("osName", "Android");

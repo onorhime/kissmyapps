@@ -44,6 +44,8 @@ public final class KissMyAppsPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
         case "info":
             started = true
             result(info())
+        case "onScreen":
+            result(onScreen())
         case "releaseBackground":
             endBackgroundTask()
             result(nil)
@@ -184,7 +186,15 @@ public final class KissMyAppsPlugin: NSObject, FlutterPlugin, FlutterStreamHandl
         if let model = modelIdentifier() { info["deviceModel"] = model }
         if let version = bundle["CFBundleShortVersionString"] as? String { info["appVersion"] = version }
         if let build = bundle["CFBundleVersion"] as? String { info["build"] = build }
+        info["onScreen"] = onScreen()
         return info
+    }
+
+    /// Whether the app is on screen, as the iOS SDK decides it: anything but background. iOS
+    /// can launch an app straight into the background (location, a push) while Flutter still
+    /// reports it as inactive, so the Dart side checks this before counting the app as open.
+    private func onScreen() -> Bool {
+        UIApplication.shared.applicationState != .background
     }
 
     /// The hardware model, such as iPhone15,4.
