@@ -357,6 +357,28 @@ select public.analytics_remove_member((select value::uuid from qa where key = 'w
 select pg_temp.as_user('a1000000-0000-4000-8000-000000000002');
 select pg_temp.check(pg_temp.fails(format('select public.analytics_overview(%L, ''7d'')', (select value from qa where key = 'project'))) like 'P0002%', 'removed members lose access');
 
+-- Pings alone keep a session open for 30 minutes after its last event, not for days.
+select pg_temp.as_user('a1000000-0000-4000-8000-000000000001');
+select pg_temp.ingest((select value from qa where key = 'client_token'), jsonb_build_object(
+  'anonymous_id', 'anon-idle-1', 'session', jsonb_build_object('id', 'sess-idle-1'),
+  'context', '{"platform":"ios","device_type":"mobile"}'::jsonb,
+  'events', jsonb_build_array(pg_temp.ev('app_opened', 'idle-1', 50))));
+select pg_temp.ingest((select value from qa where key = 'client_token'), jsonb_build_object('anonymous_id', 'anon-idle-1',
+  'session', jsonb_build_object('id', 'sess-idle-1'), 'sent_at', pg_temp.at(25), 'events', '[]'::jsonb));
+select pg_temp.check((select ended_at between now() - interval '26 minutes' and now() - interval '24 minutes' from public.analytics_sessions where session_key = 'sess-idle-1'), 'a ping within 30 minutes of the last event extends the session');
+select pg_temp.ingest((select value from qa where key = 'client_token'), jsonb_build_object('anonymous_id', 'anon-idle-1',
+  'session', jsonb_build_object('id', 'sess-idle-1'), 'sent_at', pg_temp.at(1), 'events', '[]'::jsonb));
+select pg_temp.check((select s.ended_at < now() - interval '24 minutes' and p.last_seen < now() - interval '24 minutes'
+  from public.analytics_sessions s join public.analytics_people p on p.id = s.person_id where s.session_key = 'sess-idle-1'), 'a later ping is ignored, so the person is not online');
+select pg_temp.check(not exists (select 1 from jsonb_array_elements(public.analytics_online((select value::uuid from qa where key = 'project'), 50)) o
+  where o->>'distinct_id' = 'anon-idle-1'), 'the idle app is not listed as online');
+select pg_temp.ingest((select value from qa where key = 'client_token'), jsonb_build_object(
+  'anonymous_id', 'anon-idle-1', 'session', jsonb_build_object('id', 'sess-idle-1'),
+  'events', jsonb_build_array(pg_temp.ev('sos_raised', 'idle-2', 0))));
+select pg_temp.ingest((select value from qa where key = 'client_token'), jsonb_build_object('anonymous_id', 'anon-idle-1',
+  'session', jsonb_build_object('id', 'sess-idle-1'), 'sent_at', pg_temp.at(0), 'events', '[]'::jsonb));
+select pg_temp.check((select ended_at >= now() - interval '1 minute' from public.analytics_sessions where session_key = 'sess-idle-1'), 'a new event brings the session back, and pings count again');
+
 -- Revoking and deleting -----------------------------------------------------------------------------------
 select pg_temp.as_user('a1000000-0000-4000-8000-000000000001');
 select public.analytics_revoke_key((select id from public.analytics_api_keys where name = 'Backend'));

@@ -2,7 +2,7 @@
 # Package Manager use kissmyapps/Package.swift instead.
 Pod::Spec.new do |s|
   s.name             = 'kissmyapps'
-  s.version          = '1.1.0'
+  s.version          = '1.1.1'
   s.summary          = 'KissMyApps analytics for Flutter apps.'
   s.description      = 'Device details, time to send in the background, install attribution and Universal Links for the KissMyApps Flutter SDK.'
   s.homepage         = 'https://kissmyapps.dev'

@@ -11,7 +11,7 @@ import 'attribution.dart';
 import 'options.dart';
 
 /// The version of this SDK, sent with every request as `kma-flutter/<version>`.
-const String sdkVersion = '1.1.0';
+const String sdkVersion = '1.1.1';
 
 /// The names `track` accepts: a letter, then up to 79 letters, numbers and `_ . : -`.
 final RegExp eventNamePattern = RegExp(r'^[A-Za-z][A-Za-z0-9_.:-]{0,79}$');
@@ -132,6 +132,7 @@ class KmaEnvironment {
     this.log,
     this.initialLink,
     this.attributionInfo,
+    this.onScreen,
   });
 
   /// Without storage, every launch counts as a new install.
@@ -157,6 +158,11 @@ class KmaEnvironment {
 
   /// What the plugin reads for attribution: device key, install referrer, Apple Ads token, if any.
   final KmaAttributionReader? attributionInfo;
+
+  /// Whether the app is on screen now, as the operating system sees it; null when unknown.
+  /// Asked before each heartbeat, so an app that missed leaving the screen stops counting as
+  /// online.
+  final Future<bool?> Function()? onScreen;
 }
 
 /// A random version 4 UUID.
@@ -1023,8 +1029,30 @@ class KmaClient {
     });
   }
 
-  /// Keeps an open app counted as online.
+  /// Keeps an open app counted as online. First asks the platform, when it can tell, whether
+  /// the app really is on screen: iOS can start an app in the background (for example for
+  /// location) without Flutter ever reporting it as paused, and such an app would otherwise
+  /// send heartbeats for as long as it runs.
   void _heartbeat() {
+    if (_stopped || _optedOut || !_inForeground || _session == null) return;
+    final onScreen = _env.onScreen;
+    if (onScreen == null) {
+      _beatIfDue();
+      return;
+    }
+    unawaited(onScreen().then<void>(
+      (answer) {
+        if (answer == false) {
+          if (_inForeground) unawaited(background());
+        } else {
+          _beatIfDue();
+        }
+      },
+      onError: (Object _) => _beatIfDue(),
+    ));
+  }
+
+  void _beatIfDue() {
     final session = _session;
     if (_stopped || _optedOut || !_inForeground || session == null) return;
     session.last = _now();

@@ -2,7 +2,7 @@
 // the Google Play install referrer, and the App Links that open the app. Plain Java, so it
 // builds with any Android Gradle plugin and Kotlin setup the app has. No advertising ID.
 group = "com.kissmyapps.flutter"
-version = "1.1.0"
+version = "1.1.1"
 
 buildscript {
     repositories {

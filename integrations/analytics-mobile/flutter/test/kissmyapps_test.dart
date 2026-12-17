@@ -219,6 +219,29 @@ void main() {
     debugResetKissMyApps();
   });
 
+  testWidgets('waits for the first resume when iOS starts the app in the background',
+      (tester) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return switch (call.method) {
+        'info' => {...pixel, 'onScreen': false},
+        'onScreen' => false,
+        _ => null,
+      };
+    });
+    // A location update or a push started the app: Flutter says inactive, iOS says background.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await KissMyApps.start(key);
+    await KissMyApps.flush();
+    expect(sent, isEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await KissMyApps.flush();
+    expect(names(), ['session_started', 'app_installed', 'app_opened']);
+    await tester.pump(const Duration(milliseconds: 100));
+    debugResetKissMyApps();
+  });
+
   testWidgets('does nothing without a client key or the native side', (tester) async {
     final logs = <String?>[];
     final print = debugPrint;

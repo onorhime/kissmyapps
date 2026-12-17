@@ -196,6 +196,7 @@ abstract final class KissMyApps {
           log: debugPrint,
           initialLink: links ? _initialLink : null,
           attributionInfo: _attributionInfo,
+          onScreen: _onScreen,
         ),
       );
     } on ArgumentError catch (error) {
@@ -214,7 +215,12 @@ abstract final class KissMyApps {
         onError: (Object _) {},
       );
     }
-    _lifecycle = _Lifecycle(client, onResume: _refreshDevice, onBackground: _releaseBackground);
+    _lifecycle = _Lifecycle(
+      client,
+      onScreen: info['onScreen'] is bool ? info['onScreen'] as bool : null,
+      onResume: _refreshDevice,
+      onBackground: _releaseBackground,
+    );
     final early = List.of(_early);
     _early.clear();
     for (final run in early) {
@@ -260,6 +266,16 @@ abstract final class KissMyApps {
       if (info != null) _device = _deviceFrom(info);
     } catch (_) {
       // Keep the last known device.
+    }
+  }
+
+  /// Whether the operating system has the app on screen, or null when the plugin cannot say
+  /// (an app built with an older plugin).
+  static Future<bool?> _onScreen() async {
+    try {
+      return await _channel.invokeMethod<bool>('onScreen');
+    } catch (_) {
+      return null;
     }
   }
 
@@ -322,12 +338,20 @@ KmaClient? get debugClient => KissMyApps._client;
 
 /// Follows the app between foreground and background.
 class _Lifecycle with WidgetsBindingObserver {
-  _Lifecycle(this._client, {required this.onResume, required this.onBackground}) {
+  _Lifecycle(
+    this._client, {
+    required bool? onScreen,
+    required this.onResume,
+    required this.onBackground,
+  }) {
     final binding = WidgetsBinding.instance;
     binding.addObserver(this);
-    // Started while the app is on screen. Otherwise the first resume is the launch.
+    // Started while the app is on screen. Otherwise the first resume is the launch. When iOS
+    // starts the app in the background (location, a push), Flutter can still report inactive,
+    // so the platform's own answer wins when it has one.
     final state = binding.lifecycleState;
-    if (state == AppLifecycleState.resumed || state == AppLifecycleState.inactive) {
+    if (onScreen != false &&
+        (state == AppLifecycleState.resumed || state == AppLifecycleState.inactive)) {
       _client.foreground();
     }
   }

@@ -1,3 +1,20 @@
+## 1.1.1
+
+An app that iOS starts in the background no longer counts as open.
+
+- iOS can launch an app straight into the background (a location update, a push) while Flutter
+  reports it as inactive. The SDK took that as the app being on screen, so an app that keeps
+  running in the background (for example with background location) sent a heartbeat every
+  minute and showed as online for days. The plugin now tells the Dart side whether the app is
+  on screen, as the iOS and Android SDKs decide it, and the SDK only counts the launch when
+  it is.
+- Before each heartbeat the SDK asks the plugin again. If the app has left the screen without
+  Flutter saying so, it records `app_backgrounded` and stops the heartbeat until the app
+  comes back.
+- The plugin's new `onScreen` method, also in `info`. With an older plugin the SDK behaves as
+  before.
+- The SDK string is now `kma-flutter/1.1.1`.
+
 ## 1.1.0
 
 Install attribution, deep links and revenue.

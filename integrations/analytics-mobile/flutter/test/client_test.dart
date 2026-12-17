@@ -92,6 +92,7 @@ class Harness {
     KmaDevice device = iphone,
     KmaAttributionReader? native,
     Future<String?> Function()? initialLink,
+    Future<bool?> Function()? onScreen,
   }) {
     final client = KmaClient(
       clientKey,
@@ -112,6 +113,7 @@ class Harness {
         log: logs.add,
         attributionInfo: native,
         initialLink: initialLink,
+        onScreen: onScreen,
         post: (url, headers, body) {
           expect(headers['authorization'], 'Bearer $key');
           expect(headers['content-type'], 'application/json');
@@ -333,7 +335,7 @@ void main() {
           expect((body['session'] as Map)['id'], client.sessionId);
           expect(body['context'], {
             'platform': 'ios',
-            'sdk': 'kma-flutter/1.1.0',
+            'sdk': 'kma-flutter/1.1.1',
             'timezone': 'Africa/Lagos',
             'language': 'en-NG',
             'device_type': 'mobile',
@@ -555,6 +557,51 @@ void main() {
         h.sent.clear();
         h.settle(120000);
         expect(h.sent, isEmpty);
+      });
+    });
+
+    test('leaves when the platform says the app is no longer on screen', () {
+      run((h) {
+        var onScreen = true;
+        final client = h.start(MemoryStorage(), onScreen: () async => onScreen);
+        client.foreground();
+        h.settle(10000);
+        h.sent.clear();
+        h.settle(60000);
+        expect(h.sent, hasLength(1));
+        expect(h.sent[0]['events'], isEmpty);
+        // iOS started the app in the background, and Flutter never said it was paused.
+        onScreen = false;
+        h.sent.clear();
+        h.settle(60000);
+        expect(names(h.sent), ['app_backgrounded']);
+        h.sent.clear();
+        h.settle(minutes(10));
+        expect(h.sent, isEmpty);
+        // Back on screen, the app opens from the background as usual.
+        onScreen = true;
+        client.foreground();
+        h.settle(10000);
+        expect(names(h.sent), ['app_opened']);
+      });
+    });
+
+    test('keeps the heartbeat when the platform cannot tell', () {
+      run((h) {
+        final client = h.start(MemoryStorage(), onScreen: () async => null);
+        client.foreground();
+        h.settle(10000);
+        h.sent.clear();
+        h.settle(60000);
+        expect(h.sent, hasLength(1));
+        expect(h.sent[0]['events'], isEmpty);
+        final failing =
+            h.start(MemoryStorage(), onScreen: () async => throw StateError('no plugin'));
+        failing.foreground();
+        h.settle(10000);
+        h.sent.clear();
+        h.settle(60000);
+        expect(h.sent.where((body) => (body['events'] as List).isEmpty), isNotEmpty);
       });
     });
 
@@ -857,7 +904,7 @@ void main() {
           'session_id': client.sessionId,
           'platform': 'android',
           'installed_at': '2026-10-30T09:59:00.000Z',
-          'sdk': 'kma-flutter/1.1.0',
+          'sdk': 'kma-flutter/1.1.1',
           'app_version': '2.4.0',
           'device_key': deviceKey,
           'referrer': playInfo.referrer,
@@ -1262,7 +1309,7 @@ void main() {
           'platform': 'ios',
           'url': promo,
           'opened_at': '2026-10-30T09:59:05.000Z',
-          'sdk': 'kma-flutter/1.1.0',
+          'sdk': 'kma-flutter/1.1.1',
           'user_id': 'user-42',
           'app_version': '2.4.0',
         });
