@@ -11,16 +11,16 @@ Who pays creators is a program setting, `affiliate_programs.payout_method`:
 | `payout_method`   | Who pays                               | Deposit | Pays for                    |
 | ----------------- | -------------------------------------- | ------- | --------------------------- |
 | `kma_balance`     | KissMyApps, from the prepaid balance   | Yes     | Sales, events, app installs |
-| `merchant_direct` | The merchant, directly to each creator | No      | Events only                 |
+| `merchant_direct` | The merchant, directly to each creator | No      | Events, app installs        |
 
 The rules of each method live in `kma_internal.program_method_rules(method)`, so another payout
 gateway later is one more method with its own rules, not a yes-or-no.
 
 ## The rules for a program paid directly
 
-- **Events only.** Fixed rewards for analytics events (a sign-up, a trial). No share of sales, so
-  no checkout link and no promo codes. **App installs are not allowed** for now (open question for
-  the owner).
+- **Events only.** Fixed rewards for analytics events (a sign-up, a trial) and app installs
+  (`app_installed`, owner's decision of 29 Dec 2026). No share of sales, so no checkout link and no
+  promo codes.
 - **No deposit and no Stripe connection.** Instead a card is needed for the monthly fee, unless
   the fee is 0. Publishing is refused with `card_required` until the card is saved.
 - **Chosen before the first publish, then fixed** (`payout_method_locked`), because creators agree
@@ -95,6 +95,5 @@ statements and pauses or resumes late programs, and `kma-program-balance` charge
 
 - Other payout gateways (a local payout service for Nigeria, for instance). The method list is
   open for them.
-- Rewards for app installs in programs paid directly.
 - Currencies other than USD, as for every program today.
 - A lawyer has not read the new agreement wording yet.

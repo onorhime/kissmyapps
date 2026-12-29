@@ -23,7 +23,6 @@ export function RewardFields({
   editable,
   installHref,
   app = false,
-  installs = true,
   onRow,
   onAdd,
   onRemove,
@@ -40,8 +39,6 @@ export function RewardFields({
   installHref?: string
   /** The program sends people to an app, so the install is always offered first. */
   app?: boolean
-  /** Whether an install can be rewarded. Not when the business pays its creators itself. */
-  installs?: boolean
   onRow: (index: number, patch: Partial<RewardRow>) => void
   onAdd: () => void
   onRemove: (index: number) => void
@@ -55,9 +52,8 @@ export function RewardFields({
   const dollars = currency === 'USD'
   const received = events.status === 'ready' ? events.events.map((event) => event.name) : []
   // An app program pays for installs above all, so the install is there before the app has sent one.
-  const names = !installs
-    ? received.filter((name) => name !== INSTALL_EVENT)
-    : app && received.length
+  const names =
+    app && received.length
       ? [INSTALL_EVENT, ...received.filter((name) => name !== INSTALL_EVENT)]
       : received
   // With nothing to pick from, the name is typed: before any event has arrived, or when

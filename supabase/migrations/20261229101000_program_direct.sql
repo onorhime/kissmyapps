@@ -2,7 +2,7 @@
 -- top of 20261229100000_program_direct_base.sql.
 --
 -- In short, for a program whose payout_method is merchant_direct:
---   * The form allows events only, without app installs, and no deposit is asked for. Merchants
+--   * The form allows events (app installs included), never sales, and no deposit is asked for. Merchants
 --     can choose it while platform_settings.program_direct_enabled is on (and program money is).
 --     The choice is made before the program is first published and is then fixed.
 --   * A reward is judged as before (the monthly budget is the merchant's spending cap). When it
@@ -42,7 +42,7 @@ create function kma_internal.program_method_rules(p_method text) returns jsonb
 language sql immutable set search_path = '' as $$
   select case p_method
     when 'merchant_direct' then jsonb_build_object('paid_by', 'merchant', 'needs_balance', false,
-      'earn_from', jsonb_build_array('events'), 'installs', false, 'fee', 'monthly')
+      'earn_from', jsonb_build_array('events'), 'installs', true, 'fee', 'monthly')
     else jsonb_build_object('paid_by', 'kma', 'needs_balance', true,
       'earn_from', jsonb_build_array('sales', 'events', 'both'), 'installs', true, 'fee', 'reserved')
   end
@@ -471,7 +471,7 @@ begin
   end if;
   if not (v_rules->>'installs')::boolean
     and exists (select 1 from jsonb_array_elements(n.rewards) r where r->>'key' = 'app_installed') then
-    perform kma_internal.program_fail('invalid_rewards', 'App installs cannot be rewarded when you pay creators yourself');
+    perform kma_internal.program_fail('invalid_rewards', 'App installs cannot be rewarded with this way of paying creators');
   end if;
 
   -- More options

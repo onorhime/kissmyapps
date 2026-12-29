@@ -9,7 +9,7 @@ import './ProgramMoney.css'
 
 /**
  * Paying creators directly, on the Settings page: the switch that lets merchants pay their
- * creators themselves (no deposit, event rewards only), the fee charged to their card each
+ * creators themselves (no deposit, rewards for events and installs only), the fee charged to their card each
  * month, what is late, and the payments creators reported as not received, to keep or void.
  * The Owner changes the switch and the fee; the Owner and Operations review reports.
  */
@@ -265,8 +265,8 @@ export function ProgramDirectSection({
           <h2 id="admin-program-direct">Merchants paying creators directly</h2>
           <p>
             For creators Stripe cannot pay out to. A merchant who chooses this makes no deposit and
-            pays its creators itself, for event rewards only. KissMyApps charges its fee to the
-            merchant’s card each month.
+            pays its creators itself, for event and app install rewards only, never a share of
+            sales. KissMyApps charges its fee to the merchant’s card each month.
           </p>
         </div>
         {direct && (

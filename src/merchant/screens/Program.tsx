@@ -35,7 +35,6 @@ import {
   formatDay,
   formatMoney,
   initials,
-  INSTALL_EVENT,
   isAppLink,
   landingKindOf,
   linkAddress,
@@ -370,20 +369,13 @@ function ProgramPage({
   }
 
   /**
-   * Who pays creators. A business that pays them itself pays for events only: no share of sales,
-   * so no checkout link or codes, and no installs.
+   * Who pays creators. A business that pays them itself pays for events (app installs included)
+   * only: no share of sales, so no checkout link or codes.
    */
   const choosePayoutMethod = (value: PayoutMethod) => {
     if (value === 'merchant_direct' && (draft.earnFrom ?? 'sales') !== 'events')
       chooseEarnFrom('events')
-    setDraft((current) => {
-      const next: ProgramDraft = { ...current, payoutMethod: value }
-      if (value === 'merchant_direct') {
-        const rows = (current.rewards ?? []).filter((row) => row.key !== INSTALL_EVENT)
-        next.rewards = rows.length ? rows : [blankReward()]
-      }
-      return next
-    })
+    setDraft((current) => ({ ...current, payoutMethod: value }))
     if (errors.payoutMethod) setErrors(({ payoutMethod: _fixed, ...rest }) => rest)
   }
 
@@ -954,7 +946,6 @@ function ProgramPage({
                         href({ name: 'settings', projectId: projects[0].id, section: 'install' })
                       }
                       app={appLanding}
-                      installs={!directly}
                       onRow={changeReward}
                       onAdd={() => setRewards((rows) => [...rows, blankReward()])}
                       onRemove={removeReward}
@@ -1565,7 +1556,7 @@ function ProgramForm({
               {eventsOnly ? (
                 <p className="mc-prog-example">
                   <strong>Events.</strong> {earnFromAbout.events} When you pay creators yourself,
-                  they earn from events only, not a share of sales or app installs.
+                  they earn from events and app installs, not a share of sales.
                 </p>
               ) : (
                 <>
@@ -1949,7 +1940,7 @@ function PayoutFields({
           </p>
           <ul className="mc-prog-payout-points">
             <li>No deposit.</li>
-            <li>Creators earn fixed rewards for events only.</li>
+            <li>Creators earn fixed rewards for events, such as a signup or an app install.</li>
             <li>
               A month&rsquo;s rewards are due by the 15th of the next. Paying late pauses the
               program.

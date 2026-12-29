@@ -1,6 +1,6 @@
 -- Provider-free test of manual creator payouts: a program whose creators the merchant pays
 -- directly (payout_method merchant_direct). Its switch and fee, what the program form allows
--- (events only, no app installs, no deposit, no Stripe connection, a card for the monthly fee),
+-- (events and app installs, no sales, no deposit, no Stripe connection, a card for the monthly fee),
 -- the agreement it gives, rewards earned without a balance, what is owed and when it is due, the
 -- pause when a payment is late and the way back, payments recorded by the merchant and confirmed
 -- or reported by the creator, KissMyApps' review of a report, the creator's payment details, and
@@ -496,11 +496,14 @@ select pg_temp.check(pg_temp.kept('draft')->'program' @> '{"payout_method":"merc
 select pg_temp.check(
   pg_temp.save_fails('owner', 'acme', '{"earn_from":"sales"}') = '22023 invalid_earn_from'
   and pg_temp.save_fails('owner', 'acme', '{"earn_from":"both"}') = '22023 invalid_earn_from'
-  and pg_temp.save_fails('owner', 'acme', '{"rewards":[{"key":"app_installed","label":"App installed","amount_minor":100}],
-    "reward_budget_minor":10000}') = '22023 invalid_rewards'
   and pg_temp.save_fails('analyst', 'acme', '{"name":"Not mine"}') = '42501'
   and (pg_temp.program('acme')).earn_from = 'events' and (pg_temp.program('acme')).rewards = '[]',
-  'a program paid directly cannot pay for sales or for app installs');
+  'a program paid directly cannot pay for sales');
+-- App installs are events like any other here: the brand pays for each one it is told about.
+select pg_temp.check(pg_temp.save('owner', 'acme', '{"rewards":[{"key":"app_installed","label":"App installed",
+    "amount_minor":100}],"reward_budget_minor":10000}')->'program'->'rewards' @> '[{"key":"app_installed","amount_minor":100}]'
+  and (pg_temp.program('acme')).rewards @> '[{"key":"app_installed"}]',
+  'a program paid directly can pay for app installs');
 -- A merchant who changes their mind before publishing can go back to a balance, and forward again.
 select pg_temp.check(pg_temp.save('owner', 'acme', '{"payout_method":"kma_balance"}')->'program'->>'payout_method' is null
   and (pg_temp.program('acme')).payout_method = 'kma_balance'

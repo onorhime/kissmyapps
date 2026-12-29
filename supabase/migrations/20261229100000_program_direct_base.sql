@@ -7,9 +7,9 @@
 --       kma_balance      KissMyApps pays them from the merchant's prepaid balance, as before.
 --       merchant_direct  The merchant pays them directly (bank transfer, mobile money and so on).
 --     More ways can be added to the list later; every rule that depends on the way reads it from
---     kma_internal.program_payout_rules.
---   * A program paid directly needs no deposit. It pays for events only (rewards such as a
---     sign-up), never a share of sales, and not for app installs for now.
+--     kma_internal.program_method_rules.
+--   * A program paid directly needs no deposit. It pays fixed rewards for events (such as a
+--     sign-up) and app installs, never a share of sales.
 --   * KissMyApps still counts the rewards, holds them for the hold days and lets the merchant reject
 --     bad ones. After the hold a reward is owed to the creator by the merchant, not by KissMyApps.
 --   * The merchant records each payment it made (program_direct_payments); the creator confirms it
