@@ -55,6 +55,8 @@ export type Route =
    * here saying how it ended: a deposit, or a change of card, done or cancelled.
    */
   | { name: 'balance'; deposit?: StripeOutcome; card?: StripeOutcome }
+  /** What the business owes the creators it pays itself, and the payments it recorded. */
+  | { name: 'payments' }
   | ProjectRoute
 
 export type StripeOutcome = 'done' | 'canceled'
@@ -118,6 +120,8 @@ export function parseRoute(hash: string): Route {
       const creator = params.get('creator')?.trim()
       return creator ? { name: 'rewards', creator } : { name: 'rewards' }
     }
+    case 'payments':
+      return { name: 'payments' }
     case 'balance': {
       const deposit = outcome(params.get('deposit'))
       const card = outcome(params.get('card'))
@@ -208,6 +212,8 @@ export function href(route: Route): string {
       return route.creator ? `#sales?creator=${encodeURIComponent(route.creator)}` : '#sales'
     case 'rewards':
       return route.creator ? `#rewards?creator=${encodeURIComponent(route.creator)}` : '#rewards'
+    case 'payments':
+      return '#payments'
     case 'balance': {
       const params = new URLSearchParams()
       if (route.deposit) params.set('deposit', route.deposit)

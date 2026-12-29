@@ -306,7 +306,7 @@ describe('sales route', () => {
       within(group)
         .getAllByRole('link')
         .map((item) => item.textContent),
-    ).toEqual(['Program', 'Creators', 'Sales', 'Rewards', 'Balance'])
+    ).toEqual(['Program', 'Creators', 'Sales', 'Rewards', 'Balance', 'Payments'])
     // The project the person was in keeps its menu.
     expect(within(nav).getByRole('link', { name: 'Overview' })).toBeInTheDocument()
   })

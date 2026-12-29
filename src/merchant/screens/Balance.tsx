@@ -33,6 +33,7 @@ import {
   topupReason,
   validateSettings,
 } from '../balance'
+import { DirectFee } from './BalanceDirect'
 import type {
   BalanceAccount,
   BalanceEntry,
@@ -325,13 +326,36 @@ function BalancePage({
     setAdding(true)
   }
 
+  const billing = program ? state?.direct : undefined
+  const cardButton = (
+    <button
+      type="button"
+      className="mc-btn mc-btn-quiet"
+      disabled={!idle}
+      onClick={() => void changeCard()}
+    >
+      {busy === 'card' ? (
+        <Working>Opening Stripe</Working>
+      ) : billing?.card ? (
+        'Change card'
+      ) : (
+        'Add card'
+      )}
+    </button>
+  )
+
   return (
     <div className="mc-page mc-bal">
       <PageHeader
         title="Balance"
-        description="The money your creators are paid from."
+        description={
+          billing
+            ? 'The card your monthly KissMyApps fee is charged to.'
+            : 'The money your creators are paid from.'
+        }
         actions={
           program &&
+          !billing &&
           started &&
           canManage &&
           !attention && (
@@ -381,7 +405,32 @@ function BalancePage({
         </section>
       )}
 
-      {state && program && bounds && (
+      {state && program && billing && (
+        <>
+          {notice?.tone === 'problem' && (
+            <Problem
+              problem={notice.problem}
+              onRetry={notice.again}
+              onSignIn={() => void signOut()}
+            />
+          )}
+          {notice?.tone === 'news' && (
+            <p className="mc-bal-note" role="status">
+              {notice.message}
+            </p>
+          )}
+          <DirectFee
+            billing={billing}
+            program={program}
+            canManage={canManage}
+            workspaceName={workspaceName}
+            now={now}
+            cardButton={cardButton}
+          />
+        </>
+      )}
+
+      {state && program && bounds && !billing && (
         <>
           {attention && (
             <Attention

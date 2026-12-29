@@ -10,8 +10,10 @@ import {
   agreementReady,
   appPlatforms,
   asksEarnFrom,
+  asksPayoutMethod,
   billingWords,
   blankProduct,
+  bpsToPercent,
   blankReward,
   categoryLabels,
   changedInput,
@@ -33,6 +35,7 @@ import {
   formatDay,
   formatMoney,
   initials,
+  INSTALL_EVENT,
   isAppLink,
   landingKindOf,
   linkAddress,
@@ -68,6 +71,7 @@ import type {
   EarnFrom,
   LandingKind,
   PaymentMode,
+  PayoutMethod,
   Program,
   ProgramAppLink,
   ProgramDraft,
@@ -101,6 +105,7 @@ const REVIEW_REFRESH_MS = 60_000
 const TRACKING_REFRESH_MS = 60_000
 const CONNECTIONS = href({ name: 'connections' })
 const BALANCE = href({ name: 'balance' })
+const PAYMENTS = href({ name: 'payments' })
 
 /** What the page is busy with; one thing at a time. */
 type Busy = 'idle' | 'saving' | 'publishing' | 'pausing' | 'resuming' | 'uploading' | 'opening'
@@ -188,6 +193,7 @@ function ProgramPage({
           asksEarnFrom(next),
           offersCheckout(next),
           next.platform_minimum_minor,
+          asksPayoutMethod(next),
         ),
       )
       keepLanding(next.program)
@@ -228,9 +234,13 @@ function ProgramPage({
   // Asked by a database that knows checkout links; an older one keeps the form as it was.
   const paying = offersCheckout(state)
   const paymentMode = draft.paymentMode ?? 'own_checkout'
+  // Asked when the business can pay creators itself, and for a program that already does.
+  const choosing = asksPayoutMethod(state)
+  const payoutMethod: PayoutMethod = draft.payoutMethod ?? program?.payout_method ?? 'kma_balance'
+  const directly = payoutMethod === 'merchant_direct'
   const saved = useMemo(
-    () => draftFromProgram(program, asks, paying, state?.platform_minimum_minor),
-    [program, asks, paying, state?.platform_minimum_minor],
+    () => draftFromProgram(program, asks, paying, state?.platform_minimum_minor, choosing),
+    [program, asks, paying, state?.platform_minimum_minor, choosing],
   )
   const dirty = Boolean(state) && !sameDraft(draft, saved)
   const editable = Boolean(state?.can_manage) && status !== 'in_review'
@@ -357,6 +367,24 @@ function ProgramPage({
       return next
     })
     if (errors.earnFrom) setErrors(({ earnFrom: _fixed, ...rest }) => rest)
+  }
+
+  /**
+   * Who pays creators. A business that pays them itself pays for events only: no share of sales,
+   * so no checkout link or codes, and no installs.
+   */
+  const choosePayoutMethod = (value: PayoutMethod) => {
+    if (value === 'merchant_direct' && (draft.earnFrom ?? 'sales') !== 'events')
+      chooseEarnFrom('events')
+    setDraft((current) => {
+      const next: ProgramDraft = { ...current, payoutMethod: value }
+      if (value === 'merchant_direct') {
+        const rows = (current.rewards ?? []).filter((row) => row.key !== INSTALL_EVENT)
+        next.rewards = rows.length ? rows : [blankReward()]
+      }
+      return next
+    })
+    if (errors.payoutMethod) setErrors(({ payoutMethod: _fixed, ...rest }) => rest)
   }
 
   /** Puts back the rewards with one row changed, added or removed. */
@@ -719,6 +747,8 @@ function ProgramPage({
 
   // While the form has edits it answers for itself; once saved, the server's word stands.
   const checklist: Checklist | undefined = state && {
+    // A form that just chose to pay creators directly has no card yet.
+    ...(directly ? { card_saved: false } : {}),
     ...state.checklist,
     ...(editable && dirty
       ? {
@@ -842,6 +872,18 @@ function ProgramPage({
                   }}
                   landingKind={offersApp ? landingKind : undefined}
                   onLandingKind={chooseLanding}
+                  payout={
+                    choosing ? (
+                      <PayoutFields
+                        value={payoutMethod}
+                        locked={Boolean(program?.first_published_at) || !editable}
+                        feeBps={state.direct_fee_bps ?? program?.direct?.fee_bps ?? null}
+                        error={errors.payoutMethod}
+                        onChoose={choosePayoutMethod}
+                      />
+                    ) : null
+                  }
+                  eventsOnly={directly}
                   appPicker={
                     <AppLinkPicker
                       links={linkChoices}
@@ -912,6 +954,7 @@ function ProgramPage({
                         href({ name: 'settings', projectId: projects[0].id, section: 'install' })
                       }
                       app={appLanding}
+                      installs={!directly}
                       onRow={changeReward}
                       onAdd={() => setRewards((rows) => [...rows, blankReward()])}
                       onRemove={removeReward}
@@ -959,6 +1002,14 @@ function ProgramPage({
                   checklist={checklist}
                   earnFrom={earnFrom}
                   paymentMode={paymentMode}
+                  direct={
+                    directly
+                      ? {
+                          cardNeeded:
+                            program?.direct?.card_needed ?? (state.direct_fee_bps ?? 1) > 0,
+                        }
+                      : undefined
+                  }
                   complete={complete}
                   readable={readable}
                   editable={editable}
@@ -1028,6 +1079,16 @@ function Problem({
           Add funds
         </a>
       )}
+      {problem.recovery === 'card' && (
+        <a className="mc-text-btn" href={BALANCE}>
+          Add a card
+        </a>
+      )}
+      {problem.recovery === 'payments' && (
+        <a className="mc-text-btn" href={PAYMENTS}>
+          Open Payments
+        </a>
+      )}
     </p>
   )
 }
@@ -1071,6 +1132,26 @@ function Banner({ state, workspaceName }: { state: ProgramState; workspaceName: 
               Connect Stripe
             </a>
           )}
+        </p>
+      )
+    else if (program.pause_reason === 'payment_overdue')
+      body = (
+        <p>
+          This program is paused because a payment to a creator is overdue. It goes live again when
+          you record what you paid.{' '}
+          <a className="mc-link" href={PAYMENTS}>
+            Open Payments
+          </a>
+        </p>
+      )
+    else if (program.pause_reason === 'fee_unpaid')
+      body = (
+        <p>
+          This program is paused because the monthly KissMyApps fee could not be charged. It goes
+          live again when it is paid.{' '}
+          <a className="mc-link" href={BALANCE}>
+            {state.can_manage ? 'Update your card' : 'Open Balance'}
+          </a>
         </p>
       )
     else if (program.pause_reason === 'balance_empty')
@@ -1231,6 +1312,8 @@ function ProgramForm({
   onDiscard,
   landingKind,
   onLandingKind,
+  payout,
+  eventsOnly,
   appPicker,
   asks,
   onEarnFrom,
@@ -1256,6 +1339,10 @@ function ProgramForm({
   /** Where creator links send people, when the form asks. Without it, to a web page. */
   landingKind?: LandingKind
   onLandingKind: (kind: LandingKind) => void
+  /** Who pays creators, when the form asks; null keeps the form as it was before it could. */
+  payout: ReactNode
+  /** The program pays for events only, whatever else the form could offer: its creators are paid directly. */
+  eventsOnly: boolean
   /** The smart link to send people to, shown when they go to the app. */
   appPicker: ReactNode
   /** Whether the form asks what creators earn from. Without it, the program pays for sales. */
@@ -1403,6 +1490,16 @@ function ProgramForm({
           </div>
         </section>
 
+        {payout && (
+          <section className="mc-prog-section" aria-labelledby="mc-prog-payout">
+            <div className="mc-prog-label">
+              <h2 id="mc-prog-payout">Creator payouts</h2>
+              <p>Who pays your creators</p>
+            </div>
+            <div className="mc-prog-fields">{payout}</div>
+          </section>
+        )}
+
         {payment && (
           <section className="mc-prog-section" aria-labelledby="mc-p8-pay">
             <div className="mc-prog-label">
@@ -1465,29 +1562,38 @@ function ProgramForm({
               <p>What do creators earn from?</p>
             </div>
             <div className="mc-prog-fields">
-              <div
-                className={
-                  errors.earnFrom ? 'mc-field mc-pgr-earn has-error' : 'mc-field mc-pgr-earn'
-                }
-                data-invalid={errors.earnFrom ? true : undefined}
-              >
-                <Segmented
-                  label="What do creators earn from?"
-                  value={earnFrom}
-                  options={[
-                    { value: 'sales', label: 'Sales' },
-                    { value: 'events', label: 'Events' },
-                    { value: 'both', label: 'Both' },
-                  ]}
-                  onChange={onEarnFrom}
-                />
-                {errors.earnFrom && (
-                  <p className="mc-field-error" role="alert">
-                    {errors.earnFrom}
-                  </p>
-                )}
-              </div>
-              <p className="mc-prog-example">{earnFromAbout[earnFrom]}</p>
+              {eventsOnly ? (
+                <p className="mc-prog-example">
+                  <strong>Events.</strong> {earnFromAbout.events} When you pay creators yourself,
+                  they earn from events only, not a share of sales or app installs.
+                </p>
+              ) : (
+                <>
+                  <div
+                    className={
+                      errors.earnFrom ? 'mc-field mc-pgr-earn has-error' : 'mc-field mc-pgr-earn'
+                    }
+                    data-invalid={errors.earnFrom ? true : undefined}
+                  >
+                    <Segmented
+                      label="What do creators earn from?"
+                      value={earnFrom}
+                      options={[
+                        { value: 'sales', label: 'Sales' },
+                        { value: 'events', label: 'Events' },
+                        { value: 'both', label: 'Both' },
+                      ]}
+                      onChange={onEarnFrom}
+                    />
+                    {errors.earnFrom && (
+                      <p className="mc-field-error" role="alert">
+                        {errors.earnFrom}
+                      </p>
+                    )}
+                  </div>
+                  <p className="mc-prog-example">{earnFromAbout[earnFrom]}</p>
+                </>
+              )}
             </div>
           </section>
         )}
@@ -1781,6 +1887,76 @@ function ProgramForm({
         </div>
       )}
     </form>
+  )
+}
+
+/**
+ * Who pays creators: KissMyApps from the prepaid balance, or the business itself. Chosen before
+ * the program is first published, then fixed, since creators agree to who owes them.
+ */
+function PayoutFields({
+  value,
+  locked,
+  feeBps,
+  error,
+  onChoose,
+}: {
+  value: PayoutMethod
+  locked: boolean
+  feeBps: number | null
+  error?: string
+  onChoose: (value: PayoutMethod) => void
+}) {
+  const fee = feeBps === null ? null : `${bpsToPercent(feeBps)}%`
+  return (
+    <>
+      {locked ? (
+        <p className="mc-prog-example">
+          <strong>
+            {value === 'merchant_direct'
+              ? 'You pay creators yourself.'
+              : 'KissMyApps pays creators from your balance.'}
+          </strong>{' '}
+          This cannot change once the program has been published.
+        </p>
+      ) : (
+        <div
+          className={error ? 'mc-field mc-prog-payout has-error' : 'mc-field mc-prog-payout'}
+          data-invalid={error ? true : undefined}
+        >
+          <Segmented
+            label="Who pays your creators"
+            value={value}
+            options={[
+              { value: 'kma_balance', label: 'KissMyApps, from a balance' },
+              { value: 'merchant_direct', label: 'You, directly' },
+            ]}
+            onChange={onChoose}
+          />
+          {error && (
+            <p className="mc-field-error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+      {value === 'merchant_direct' ? (
+        <p className="mc-prog-example">
+          No deposit. You pay each creator yourself, by bank transfer or however they ask, and
+          record it on Payments. This works for creators anywhere, including countries Stripe does
+          not pay out to. Creators earn fixed rewards for events only, and what is approved in a
+          month is due by the 15th of the next. A late payment pauses the program until you pay.
+          {fee && feeBps
+            ? ` KissMyApps charges ${fee} of approved rewards to your card each month.`
+            : ''}
+        </p>
+      ) : (
+        <p className="mc-prog-example">
+          You add funds to a balance first. KissMyApps sets each commission aside when it is earned
+          and pays creators from it through Stripe.
+        </p>
+      )}
+    </>
   )
 }
 
@@ -2320,19 +2496,38 @@ function Preview({ draft, workspaceId }: { draft: ProgramDraft; workspaceId: str
   )
 }
 
+/** A program whose business pays creators itself: whether it needs a card for the fee. */
+interface DirectPublishing {
+  cardNeeded: boolean
+}
+
 /** The checklist, with the step for what creators earn in the words of what the program pays for. */
 const stepsFor = (
   earnFrom: EarnFrom,
   paymentMode: PaymentMode = 'own_checkout',
+  direct?: DirectPublishing,
 ): Array<{ key: keyof Checklist; done: string; todo: string }> => [
-  // A checkout link takes payments, so its Stripe account must be able to.
-  paymentMode === 'kma_checkout'
-    ? {
-        key: 'stripe_connected',
-        done: 'Stripe takes payments',
-        todo: 'Connect Stripe that can take payments',
-      }
-    : { key: 'stripe_connected', done: 'Stripe connected', todo: 'Connect Stripe' },
+  // Paid directly, nothing goes through Stripe: the card for the fee takes its place.
+  ...(direct
+    ? direct.cardNeeded
+      ? [
+          {
+            key: 'card_saved' as const,
+            done: 'Card for the monthly fee',
+            todo: 'Add a card for the monthly fee',
+          },
+        ]
+      : []
+    : [
+        // A checkout link takes payments, so its Stripe account must be able to.
+        paymentMode === 'kma_checkout'
+          ? {
+              key: 'stripe_connected' as const,
+              done: 'Stripe takes payments',
+              todo: 'Connect Stripe that can take payments',
+            }
+          : { key: 'stripe_connected' as const, done: 'Stripe connected', todo: 'Connect Stripe' },
+      ]),
   { key: 'details', done: 'Product details', todo: 'Product details' },
   paymentMode === 'kma_checkout'
     ? { key: 'landing_page', done: 'Checkout product', todo: 'Checkout product' }
@@ -2347,6 +2542,7 @@ function Publishing({
   checklist,
   earnFrom,
   paymentMode,
+  direct,
   complete,
   readable,
   editable,
@@ -2359,6 +2555,8 @@ function Publishing({
   checklist: Checklist
   earnFrom: EarnFrom
   paymentMode: PaymentMode
+  /** Set when the business pays creators itself. */
+  direct?: DirectPublishing
   /** Everything a listing needs is filled in. */
   complete: boolean
   /** Enough is filled in for the agreement to be written. */
@@ -2375,7 +2573,10 @@ function Publishing({
   const idle = busy === 'idle'
   const published = status === 'live' || status === 'paused'
   const changes = published && (program?.has_unpublished_changes || termsEdited)
-  const ready = Object.values(checklist).every(Boolean)
+  // Paid directly, Stripe is not needed; whether the card is saved is the server's to say.
+  const ready = Object.entries(checklist).every(
+    ([key, done]) => done || (direct && key === 'stripe_connected'),
+  )
   // After a save the server decides; before it, the form's own answers stand in.
   const canPublish = editable && ready && !termsEdited && state.can_submit
   // A checkout link takes payments on the business's Stripe account, which must be able to.
@@ -2386,6 +2587,9 @@ function Publishing({
   const chargesHint =
     'Your Stripe account cannot take payments yet. Finish setting it up to publish.'
   // For a checkout link, the database counts Stripe as connected only when it takes payments.
+  const cardHint = program
+    ? 'Add a card for the monthly KissMyApps fee on Balance to publish.'
+    : 'Save, then add a card for the monthly KissMyApps fee on Balance to publish.'
   const stripeHint =
     paymentMode === 'kma_checkout'
       ? 'Connect a Stripe account that can take payments to publish.'
@@ -2454,11 +2658,13 @@ function Publishing({
         {editable && publish('Publish changes')}
         {editable && !canPublish && (
           <p className="mc-prog-hint">
-            {!state.stripe_connected
-              ? stripeHint
-              : chargesOff
-                ? chargesHint
-                : 'Publish unlocks once you have read the updated agreement.'}
+            {direct && checklist.card_saved === false
+              ? cardHint
+              : !direct && !state.stripe_connected
+                ? stripeHint
+                : chargesOff
+                  ? chargesHint
+                  : 'Publish unlocks once you have read the updated agreement.'}
           </p>
         )}
       </section>
@@ -2468,7 +2674,8 @@ function Publishing({
   if (!readable) hint = 'Fill in the sections on this page to see your agreement.'
   else if (!complete) hint = 'Add a category and a one-line description to publish.'
   else if (!checklist.agreement_read) hint = 'Publish unlocks once you have read the agreement.'
-  else if (!checklist.stripe_connected) hint = stripeHint
+  else if (direct && direct.cardNeeded && !checklist.card_saved) hint = cardHint
+  else if (!direct && !checklist.stripe_connected) hint = stripeHint
   else if (chargesOff) hint = chargesHint
   else hint = 'KissMyApps reviews your first listing once, usually within a day.'
 
@@ -2476,7 +2683,7 @@ function Publishing({
     <section className="mc-panel mc-prog-ready" aria-labelledby="mc-prog-ready">
       <h2 id="mc-prog-ready">Ready to publish</h2>
       <ul className="mc-prog-steps">
-        {stepsFor(earnFrom, paymentMode).map((step) => {
+        {stepsFor(earnFrom, paymentMode, direct).map((step) => {
           const done = checklist[step.key]
           return (
             <li key={step.key} className={done ? 'is-done' : undefined}>
@@ -2488,6 +2695,10 @@ function Publishing({
               <span className="sr-only">{done ? 'Done: ' : 'To do: '}</span>
               {step.key === 'stripe_connected' && !done ? (
                 <a className="mc-link" href={CONNECTIONS}>
+                  {step.todo}
+                </a>
+              ) : step.key === 'card_saved' && !done && program ? (
+                <a className="mc-link" href={BALANCE}>
                   {step.todo}
                 </a>
               ) : (
