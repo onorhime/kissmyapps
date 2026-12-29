@@ -21,6 +21,7 @@ function activityLink(action: string | null | undefined, merchant: boolean) {
     if (action === 'membership') return ['#creators', 'View creators']
     if (action === 'sales' || action === 'refund') return ['#sales', 'View sales and inquiries']
     if (action === 'balance') return ['#balance', 'View balance']
+    if (action === 'payments') return ['#payments', 'View payments']
     if (action === 'program') return ['#program', 'View program']
   } else {
     if (action.startsWith('terms/'))

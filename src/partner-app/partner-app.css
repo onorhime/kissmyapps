@@ -851,3 +851,97 @@ label.pa-chip:has(input:focus-visible) {
     flex: 1 1 auto;
   }
 }
+
+/* Paid by the brand: brands that pay the creator themselves, and the payments to answer. */
+.pa-direct-ask {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--mc-well);
+}
+.pa-direct-programs {
+  display: grid;
+  gap: 0;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.pa-direct-programs > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding: 12px 0;
+  border-top: 1px solid var(--mc-rule);
+}
+.pa-direct-programs > li:first-child {
+  border-top: 0;
+}
+.pa-direct-who {
+  display: grid;
+  flex: 1 1 280px;
+  gap: 2px;
+  min-width: 0;
+}
+.pa-direct-programs > li.is-late .mc-sub {
+  color: var(--mc-warning);
+}
+.pa-direct-figures {
+  display: flex;
+  gap: 24px;
+  margin: 0;
+}
+.pa-direct-figures dt {
+  color: var(--mc-muted);
+  font-size: 12px;
+}
+.pa-direct-figures dd {
+  margin: 0;
+  font-weight: 600;
+}
+.pa-direct-said {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--mc-well);
+}
+.pa-direct-said > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--mc-positive);
+}
+.pa-direct-payments strong {
+  display: block;
+}
+.pa-direct-answer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.pa-paydetails textarea {
+  resize: vertical;
+}
+@media (max-width: 720px) {
+  .pa-direct-payments td.is-action {
+    grid-column: 1 / -1;
+  }
+  .pa-direct-answer {
+    justify-content: stretch;
+  }
+  .pa-direct-answer .mc-btn {
+    flex: 1 1 auto;
+  }
+  .pa-direct-payments td.is-action:has(.pa-direct-answer:empty) {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .pa-direct-answer .mc-btn {
+    min-height: 44px;
+  }
+}

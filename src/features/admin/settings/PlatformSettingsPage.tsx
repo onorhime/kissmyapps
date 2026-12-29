@@ -21,6 +21,7 @@ import {
   type AdminGateway,
   type AdminPlatformSettings,
 } from '../api'
+import { ProgramDirectSection } from './ProgramDirectSection'
 import { ProgramMoneySection } from './ProgramMoneySection'
 import { usePlatformSettings } from './usePlatformSettings'
 
@@ -669,6 +670,8 @@ export function PlatformSettingsPage({ context, gateway }: PlatformSettingsPageP
             reloadKey={moneyReload}
             onChanged={retry}
           />
+
+          <ProgramDirectSection context={context} reloadKey={moneyReload} />
 
           <aside className="admin-settings-proof-limit" aria-labelledby="settings-proof-limit">
             <ServerCog size={20} aria-hidden="true" />

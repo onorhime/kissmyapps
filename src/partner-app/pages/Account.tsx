@@ -1,3 +1,5 @@
+import type { CreatorDirectApi } from '../../features/partner/direct/direct'
+import { PaymentDetailsPanel, useCreatorDirect } from './PaidByBrand'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowRight, LoaderCircle } from 'lucide-react'
@@ -41,10 +43,14 @@ import { pillTone } from './words'
 export function AccountPage({
   gateway,
   identity,
+  directApi,
 }: {
   gateway: PartnerDataGateway
   identity: PartnerIdentity
+  /** Test seam for the brands that pay the creator themselves. */
+  directApi?: CreatorDirectApi
 }) {
+  const direct = useCreatorDirect(directApi)
   return (
     <div className="mc-page">
       <PageHeader
@@ -65,6 +71,7 @@ export function AccountPage({
               </div>
             </dl>
           </Panel>
+          <PaymentDetailsPanel direct={direct} />
           <Panel
             id="pa-payout-pointer-title"
             title="Payout account"

@@ -34,6 +34,8 @@ import type {
 } from '../../features/partner/earnings/earnings'
 import { useProgramEarnings } from '../../features/partner/earnings/useProgramEarnings'
 import '../../features/partner/earnings/ProgramEarnings.css'
+import type { CreatorDirectApi } from '../../features/partner/direct/direct'
+import { PaidByBrand, useCreatorDirect } from './PaidByBrand'
 import { JoinFirst, LoadFailed } from './shared'
 
 /**
@@ -52,13 +54,21 @@ export function EarningsPage({
   gateway,
   client,
   accountGateway,
+  directApi,
 }: {
   gateway: PartnerDataGateway
   client?: ConnectClient | null
   /** Test seam for the payout account. */
   accountGateway?: ConnectGateway
+  /** Test seam for the brands that pay the creator themselves. */
+  directApi?: CreatorDirectApi
 }) {
   const { state, retry } = useProgramEarnings(gateway)
+  const direct = useCreatorDirect(directApi)
+  // Money from brands that pay the creator themselves is shown on its own, below.
+  const paidByBrand =
+    direct.load.status === 'ready' &&
+    direct.load.data.programs.some((program) => program.approved_minor + program.pending_minor > 0)
   const earnings = state.status === 'ready' ? state.earnings : null
   const terms = payoutsOn(earnings)
   const rewards = earnings ? hasRewards(earnings) : false
@@ -92,7 +102,7 @@ export function EarningsPage({
         <div className="pa-stack">
           {hasEarnings(earnings) ? (
             <Totals earnings={earnings} />
-          ) : (
+          ) : paidByBrand ? null : (
             <section className="mc-panel pa-join">
               <h2>Nothing earned yet</h2>
               <p className="mc-muted">
@@ -103,6 +113,8 @@ export function EarningsPage({
               </a>
             </section>
           )}
+
+          <PaidByBrand direct={direct} />
 
           {terms && (
             <div className="mc-panel pa-payout-account">

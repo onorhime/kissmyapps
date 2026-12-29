@@ -134,3 +134,46 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.admin-direct-reports {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.admin-direct-reports h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.admin-direct-reports ul {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-direct-reports li {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--admin-line);
+  border-radius: 12px;
+}
+
+.admin-direct-reports p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.admin-direct-reports blockquote {
+  margin: 0;
+  color: var(--admin-muted);
+}
+
+.admin-direct-review {
+  display: grid;
+  gap: 10px;
+}
