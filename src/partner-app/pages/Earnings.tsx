@@ -78,7 +78,7 @@ export function EarningsPage({
       <PageHeader
         title="Earnings"
         description={
-          rewards
+          rewards || paidByBrand
             ? 'Commission and rewards from all your programs. Each is pending while the program’s hold runs, then approved unless it was refunded or rejected.'
             : 'Commission from all your programs. It is pending while the program’s hold runs, then approved unless the sale was refunded.'
         }

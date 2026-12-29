@@ -59,6 +59,14 @@ const count = (value: unknown) =>
   typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0
 const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : null)
 
+/** A calendar day (YYYY-MM-DD) as "Dec 29, 2026", like the other dates in Settings. */
+function dayLabel(value: string | null): string {
+  if (!value) return 'an unknown day'
+  const date = new Date(`${value.slice(0, 10)}T00:00:00Z`)
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' }).format(date)
+}
+
 /** Reads `get_admin_program_direct`, refusing an answer it cannot trust. */
 export function readAdminProgramDirect(value: unknown): AdminProgramDirect {
   const row = record(value)
@@ -90,7 +98,7 @@ export function readAdminProgramDirect(value: unknown): AdminProgramDirect {
           currency: text(report.currency) ?? 'USD',
           method: (text(report.method) ?? 'other').replace(/_/g, ' '),
           reference: text(report.reference),
-          paidOn: text(report.paid_on) ?? '',
+          paidOn: dayLabel(text(report.paid_on)),
           reportNote: text(report.report_note),
           reportedAt: text(report.reported_at),
         },

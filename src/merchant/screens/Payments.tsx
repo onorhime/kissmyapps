@@ -499,7 +499,7 @@ function Payments({
                   {methodNames[payment.method]}
                   {payment.reference && <span className="mc-sub">{payment.reference}</span>}
                 </td>
-                <td data-label="Status">
+                <td data-label="Status" className="mc-pay-state">
                   <Pill tone={statusTones[payment.status]}>{statusNames[payment.status]}</Pill>
                   {payment.status === 'reported' && payment.report_note && (
                     <span className="mc-sub">“{payment.report_note}”</span>

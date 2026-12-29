@@ -17,7 +17,10 @@ function fakeClient(answers: Record<string, unknown>) {
   const rpc = vi.fn(async (name: string) => {
     const answer = answers[name]
     if (answer && typeof answer === 'object' && 'refused' in answer)
-      return { data: null, error: answer as { code: string; details: string; message: string } }
+      return {
+        data: null,
+        error: answer as unknown as { code: string; details: string; message: string },
+      }
     return { data: answer ?? null, error: null }
   })
   return { rpc }

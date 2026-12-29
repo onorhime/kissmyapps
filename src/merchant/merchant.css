@@ -8350,7 +8350,8 @@ ul.mc-panel.mc-crt-list > li:first-child {
   .mc-pay-pair {
     grid-template-columns: minmax(0, 1fr);
   }
-  .mc-pay-to {
+  .mc-pay-to,
+  .mc-pay-state:has(.mc-sub) {
     grid-column: 1 / -1;
     max-width: none;
   }
@@ -8369,4 +8370,15 @@ ul.mc-panel.mc-crt-list > li:first-child {
   .mc-pay .mc-table .mc-btn {
     min-height: 44px;
   }
+}
+
+.mc-prog-payout-points {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding-left: 18px;
+  list-style: disc;
+}
+.mc-prog-payout-points li::marker {
+  color: var(--mc-faint, var(--mc-muted));
 }

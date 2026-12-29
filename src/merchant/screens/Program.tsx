@@ -1941,15 +1941,24 @@ function PayoutFields({
         </div>
       )}
       {value === 'merchant_direct' ? (
-        <p className="mc-prog-example">
-          No deposit. You pay each creator yourself, by bank transfer or however they ask, and
-          record it on Payments. This works for creators anywhere, including countries Stripe does
-          not pay out to. Creators earn fixed rewards for events only, and what is approved in a
-          month is due by the 15th of the next. A late payment pauses the program until you pay.
-          {fee && feeBps
-            ? ` KissMyApps charges ${fee} of approved rewards to your card each month.`
-            : ''}
-        </p>
+        <div className="mc-prog-example">
+          <p>
+            You pay each creator yourself, by bank transfer or however they ask, and record it on
+            Payments. It works for creators anywhere, including countries Stripe does not pay out
+            to.
+          </p>
+          <ul className="mc-prog-payout-points">
+            <li>No deposit.</li>
+            <li>Creators earn fixed rewards for events only.</li>
+            <li>
+              A month&rsquo;s rewards are due by the 15th of the next. Paying late pauses the
+              program.
+            </li>
+            {fee && feeBps ? (
+              <li>KissMyApps charges {fee} of approved rewards to your card each month.</li>
+            ) : null}
+          </ul>
+        </div>
       ) : (
         <p className="mc-prog-example">
           You add funds to a balance first. KissMyApps sets each commission aside when it is earned
@@ -2490,7 +2499,16 @@ function Preview({ draft, workspaceId }: { draft: ProgramDraft; workspaceId: str
             {discount && <li className="mc-num">{discountLine(discount)}</li>}
           </ul>
         )}
-        {window !== null && <p className="mc-prog-card-meta mc-num">{window}-day attribution</p>}
+        {(window !== null || draft.payoutMethod === 'merchant_direct') && (
+          <p className="mc-prog-card-meta mc-num">
+            {[
+              window !== null ? `${window}-day attribution` : null,
+              draft.payoutMethod === 'merchant_direct' ? 'Paid by the brand' : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        )}
       </div>
     </section>
   )
