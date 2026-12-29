@@ -17,7 +17,13 @@ const LOGO_TYPES: Record<string, string> = {
 
 export type ProgramStatus =
   'draft' | 'in_review' | 'changes_requested' | 'live' | 'paused' | 'archived'
-export type PauseReason = 'merchant' | 'stripe_disconnected' | 'admin' | 'balance_empty'
+export type PauseReason =
+  'merchant' | 'stripe_disconnected' | 'admin' | 'balance_empty' | 'payment_overdue' | 'fee_unpaid'
+/**
+ * Who pays the creators: KissMyApps from the program's prepaid balance, or the business itself,
+ * outside KissMyApps. More ways may come, so code reads it as a name, never as a yes or no.
+ */
+export type PayoutMethod = 'kma_balance' | 'merchant_direct'
 export type CommissionType = 'percent' | 'fixed'
 export type CommissionDuration = 'first_payment' | 'months' | 'lifetime'
 export type ApprovalMode = 'automatic' | 'manual'
@@ -144,6 +150,22 @@ export interface Program {
    * every sale, and in an answer from before programs could pay per product.
    */
   products?: ProgramProduct[]
+  /**
+   * Who pays the creators. Missing means KissMyApps, from the balance: every program before the
+   * business could pay its creators itself, and every program since that does not.
+   */
+  payout_method?: PayoutMethod
+  /** For a program whose business pays creators itself: the monthly fee and its card. */
+  direct?: DirectTerms
+}
+
+/** What KissMyApps charges a business that pays its creators itself, and whether it can. */
+export interface DirectTerms {
+  /** The fee on every approved reward, in basis points: 1000 is 10%. 0 charges nothing. */
+  fee_bps: number
+  card_saved: boolean
+  /** Whether a card is needed at all, which it is unless the fee is 0. */
+  card_needed: boolean
 }
 
 export interface Checklist {
@@ -152,6 +174,8 @@ export interface Checklist {
   landing_page: boolean
   commission: boolean
   agreement_read: boolean
+  /** Whether the card for the monthly fee is saved; only for a program paid directly. */
+  card_saved?: boolean
 }
 
 export interface ProgramState {
@@ -174,6 +198,12 @@ export interface ProgramState {
    * Missing in an answer from before Phase 8.
    */
   stripe_charges_enabled?: boolean
+  /**
+   * Whether the business can choose to pay creators itself, and the fee it would pay. Missing
+   * while that is switched off, unless the program already pays that way.
+   */
+  direct_available?: boolean
+  direct_fee_bps?: number
 }
 
 /** An event KissMyApps has already received from the business's site or app. */
@@ -243,6 +273,8 @@ export interface ProgramInput {
   buyer_discount_bps?: number | null
   /** The whole product list, replacing what was saved; empty for one commission. */
   products?: ProgramProduct[]
+  /** Who pays the creators; fixed once the program has been published. */
+  payout_method?: PayoutMethod
 }
 
 export class ProgramError extends Error {
@@ -390,6 +422,8 @@ function readProgram(value: unknown): Program | null {
       'stripe_disconnected',
       'admin',
       'balance_empty',
+      'payment_overdue',
+      'fee_unpaid',
     ] as const),
     review_note: text(row.review_note),
     slug: text(row.slug),
@@ -424,6 +458,26 @@ function readProgram(value: unknown): Program | null {
     ...readProgramAppLink(row),
     ...readPayment(row),
     ...readProducts(row),
+    ...readPayout(row),
+  }
+}
+
+/**
+ * Who pays the program's creators. Money depends on it, so a value that is there but cannot be
+ * read refuses the whole answer; none there is a program KissMyApps pays from the balance.
+ */
+function readPayout(row: Record<string, unknown>): Pick<Program, 'payout_method' | 'direct'> {
+  if (row.payout_method === undefined || row.payout_method === 'kma_balance') return {}
+  const direct = record(row.direct)
+  const fee = whole(direct?.fee_bps)
+  if (row.payout_method !== 'merchant_direct' || !direct || fee === null) throw unreadable()
+  return {
+    payout_method: 'merchant_direct',
+    direct: {
+      fee_bps: fee,
+      card_saved: direct.card_saved === true,
+      card_needed: direct.card_needed !== false,
+    },
   }
 }
 
@@ -446,6 +500,7 @@ export function readState(value: unknown): ProgramState {
       landing_page: list.landing_page === true,
       commission: list.commission === true,
       agreement_read: list.agreement_read === true,
+      ...(list.card_saved === undefined ? {} : { card_saved: list.card_saved === true }),
     },
     can_submit: body.can_submit === true,
     ...(body.events_available === undefined
@@ -457,7 +512,25 @@ export function readState(value: unknown): ProgramState {
     ...(body.stripe_charges_enabled === undefined
       ? {}
       : { stripe_charges_enabled: body.stripe_charges_enabled === true }),
+    ...(body.direct_available === undefined
+      ? {}
+      : { direct_available: body.direct_available === true }),
+    ...(whole(body.direct_fee_bps) === null ? {} : { direct_fee_bps: whole(body.direct_fee_bps)! }),
   }
+}
+
+/** Whether the program's creators are paid by the business itself. */
+export const paysDirectly = (program: Pick<Program, 'payout_method'> | null | undefined) =>
+  program?.payout_method === 'merchant_direct'
+
+/**
+ * Whether the form asks who pays creators: when the business can choose, and for a program that
+ * already pays directly, so its form says so. Once published, the answer is shown but fixed.
+ */
+export function asksPayoutMethod(
+  state: Pick<ProgramState, 'direct_available' | 'program'> | undefined,
+): boolean {
+  return state?.direct_available === true || paysDirectly(state?.program)
 }
 
 /** Reads the events a reward can be tied to. A name that could not be saved as one is left out. */
@@ -762,6 +835,11 @@ export interface ProgramDraft {
    */
   perProduct?: boolean
   products?: ProductRow[]
+  /**
+   * Who pays the creators, only in a form that asks (see asksPayoutMethod). Left out, the program
+   * stays as it is: KissMyApps pays from the balance.
+   */
+  payoutMethod?: PayoutMethod
 }
 
 /** A product as it is typed: the codes in one line, nothing converted yet. */
@@ -817,6 +895,7 @@ type NamedField =
   | 'successUrl'
   | 'discount'
   | 'products'
+  | 'payoutMethod'
 export type DraftField = NamedField | RewardField | ProductField
 export type DraftErrors = Partial<Record<DraftField, string>>
 
@@ -879,6 +958,7 @@ export function draftFromProgram(
   earning = false,
   paying = false,
   platformMinimum = program?.minimum_payout_minor ?? 2500,
+  choosing = false,
 ): ProgramDraft {
   const rewards = (program?.rewards ?? []).map((reward) => ({
     key: reward.key,
@@ -900,6 +980,7 @@ export function draftFromProgram(
     ...(program?.products?.length
       ? { perProduct: true, products: program.products.map(productRow) }
       : {}),
+    ...(choosing ? { payoutMethod: program?.payout_method ?? 'kma_balance' } : {}),
   }
 }
 
@@ -947,6 +1028,7 @@ export const fieldMessages: Record<NamedField, string> = {
   successUrl: 'Enter the page buyers see after paying. It starts with https://',
   discount: 'Enter a whole percent from 1 to 90.',
   products: 'Check the products. Each needs a name, at least one code and a commission.',
+  payoutMethod: 'Choose who pays your creators.',
 }
 const FIXED_AMOUNT = 'Enter an amount like 20.00.'
 
@@ -1243,9 +1325,12 @@ export function draftProgress(
 type EarningKey = 'earn_from' | 'rewards' | 'reward_budget_minor'
 type PaymentKey = 'payment_mode' | 'checkout' | 'buyer_discount_bps'
 type ProductKey = 'products'
+type PayoutKey = 'payout_method'
 /** Everything the form holds; what creators earn from and how buyers pay only when it asks. */
-export type DraftInput = Required<Omit<ProgramInput, EarningKey | PaymentKey | ProductKey>> &
-  Pick<ProgramInput, EarningKey | PaymentKey | ProductKey>
+export type DraftInput = Required<
+  Omit<ProgramInput, EarningKey | PaymentKey | ProductKey | PayoutKey>
+> &
+  Pick<ProgramInput, EarningKey | PaymentKey | ProductKey | PayoutKey>
 
 /** The form as the database takes it. Call only for a draft that passes validateDraft. */
 export function inputFromDraft(draft: ProgramDraft): DraftInput {
@@ -1284,6 +1369,7 @@ export function inputFromDraft(draft: ProgramDraft): DraftInput {
     ...(draft.perProduct === undefined
       ? {}
       : { products: draft.perProduct ? productsFromRows(draft.products ?? []) : [] }),
+    ...(draft.payoutMethod === undefined ? {} : { payout_method: draft.payoutMethod }),
   }
 }
 
@@ -1306,6 +1392,7 @@ const unsaved: Record<string, unknown> = {
   rewards: [],
   payment_mode: 'own_checkout',
   products: [],
+  payout_method: 'kma_balance',
 }
 
 const sameValue = (a: unknown, b: unknown) =>
@@ -1376,6 +1463,8 @@ export function changesAgreement(draft: ProgramDraft, program: Program | null): 
     'buyer_discount_bps',
     // The codes are in the terms too, though no word of the agreement names them.
     'products',
+    // Who pays creators decides who they are owed by.
+    'payout_method',
   ].some((key) => key in changed)
 }
 
@@ -1617,7 +1706,8 @@ export type ProgramStep = 'load' | 'save' | 'agreement' | 'read' | 'publish' | '
  * the balance, sign in again, or nothing they can do alone. `reload` means the page has
  * fetched the latest copy.
  */
-export type ProgramRecovery = 'retry' | 'reload' | 'connections' | 'balance' | 'sign-in' | 'none'
+export type ProgramRecovery =
+  'retry' | 'reload' | 'connections' | 'balance' | 'card' | 'payments' | 'sign-in' | 'none'
 
 export interface ProgramProblem {
   code: string
@@ -1653,6 +1743,7 @@ const invalidFields: Record<string, NamedField> = {
   invalid_checkout_success_url: 'successUrl',
   invalid_success_url: 'successUrl',
   invalid_buyer_discount_bps: 'discount',
+  invalid_payout_method: 'payoutMethod',
 }
 
 /** What is missing before publishing, for a program that pays for more than sales. */
@@ -1732,6 +1823,29 @@ export const problemMessages: Record<string, Omit<ProgramProblem, 'code'>> = {
     message: 'Your session has expired. Sign in again to continue.',
     recovery: 'sign-in',
   },
+  payout_method_locked: {
+    message:
+      'Who pays your creators cannot change once the program has been published. You are now seeing what is saved.',
+    recovery: 'reload',
+  },
+  direct_unavailable: {
+    message: 'Paying creators yourself is not available right now. Choose KissMyApps to pay them.',
+    recovery: 'none',
+  },
+  card_required: {
+    message: 'Add a card for the monthly KissMyApps fee before you publish.',
+    recovery: 'card',
+  },
+  fee_unpaid: {
+    message:
+      'The monthly KissMyApps fee is unpaid. Update your card to pay it, and the program goes live again.',
+    recovery: 'card',
+  },
+  payment_overdue: {
+    message:
+      'You owe creators a payment that is overdue. Record it on Payments, and the program goes live again.',
+    recovery: 'payments',
+  },
   logo_upload_failed: {
     message: 'The logo could not be uploaded. Try again.',
     recovery: 'none',
@@ -1790,6 +1904,12 @@ export function describeProblem(
   // A paused program is resumed, not published: the same refusal, said for what was pressed.
   if (code === 'balance_required' && step === 'status')
     return { code, message: 'Add funds before you resume.', recovery: 'balance' }
+  if (code === 'card_required' && step === 'status')
+    return {
+      code,
+      message: 'Add a card for the monthly KissMyApps fee before you resume.',
+      recovery: 'card',
+    }
   const known = problemMessages[code]
   if (known) return { code, ...known, ...(step === 'logo' ? { field: 'logo' as const } : {}) }
   return {

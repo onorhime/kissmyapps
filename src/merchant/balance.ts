@@ -123,6 +123,45 @@ export interface BalanceState {
   fee_bps: number | null
   activity: BalanceEntry[]
   pending_topup: PendingTopup | null
+  /**
+   * Set for a program whose business pays creators itself: there is no balance then, only the
+   * card that pays the monthly KissMyApps fee and the statements it paid.
+   */
+  direct?: DirectBilling
+}
+
+export type FeeStatementStatus = 'due' | 'paid' | 'waived' | 'other'
+
+/** One month's KissMyApps fee on the rewards approved in it. */
+export interface FeeStatement {
+  id: string
+  /** "2026-11" */
+  month: string
+  status: FeeStatementStatus
+  amount_minor: number
+  rewards_minor: number
+  commissions: number
+  currency: string
+  /** Whether the card is being charged for it right now. */
+  charging: boolean
+  attempts: number
+  retry_at: string | null
+  failure_code: string | null
+  created_at: string | null
+  paid_at: string | null
+}
+
+export interface DirectBilling {
+  fee_bps: number
+  /** Whether a card is needed at all, which it is unless the fee is 0. */
+  card_needed: boolean
+  card: BalanceCard | null
+  /** The fee on rewards approved this month, charged on the 1st. */
+  unbilled_fee_minor: number
+  /** Fees of earlier months still to be paid. */
+  pending_fee_minor: number
+  next_statement_at: string | null
+  statements: FeeStatement[]
 }
 
 // Reading answers ---------------------------------------------------------------------------
@@ -320,6 +359,17 @@ export function readBalance(value: unknown): BalanceState {
     }
   if (typeof body.can_manage !== 'boolean') throw unreadable()
   const program = programFrom(body.program)
+  if (program && body.payout_method === 'merchant_direct')
+    return {
+      enabled: true,
+      can_manage: body.can_manage,
+      program,
+      account: null,
+      activity: [],
+      pending_topup: null,
+      ...shared,
+      direct: directFrom(body.direct, program.currency),
+    }
   return {
     enabled: true,
     can_manage: body.can_manage,
@@ -331,6 +381,67 @@ export function readBalance(value: unknown): BalanceState {
     pending_topup: pendingFrom(body.pending_topup),
     ...shared,
   }
+}
+
+const STATEMENT_STATUSES: ReadonlyArray<Exclude<FeeStatementStatus, 'other'>> = [
+  'due',
+  'paid',
+  'waived',
+]
+
+function statementFrom(value: unknown, currency: string): FeeStatement | null {
+  const row = record(value)
+  const amount = minor(row?.amount_minor)
+  if (!row || typeof row.id !== 'string' || amount === null || amount < 0) return null
+  const month = typeof row.month === 'string' && /^\d{4}-\d{2}$/.test(row.month) ? row.month : null
+  if (!month) return null
+  const status = STATEMENT_STATUSES.find((known) => known === row.status) ?? 'other'
+  return {
+    id: row.id,
+    month,
+    status,
+    amount_minor: amount,
+    rewards_minor: Math.max(0, minor(row.rewards_minor) ?? 0),
+    commissions: Math.max(0, minor(row.commissions) ?? 0),
+    currency: currencyCode(row.currency) ?? currency,
+    charging: row.charging === true,
+    attempts: Math.max(0, minor(row.attempts) ?? 0),
+    retry_at: moment(row.retry_at),
+    failure_code: text(row.failure_code),
+    created_at: moment(row.created_at),
+    paid_at: moment(row.paid_at),
+  }
+}
+
+/** The fee side of a program paid directly. Its amounts are money, so they must be readable. */
+function directFrom(value: unknown, currency: string): DirectBilling {
+  const row = record(value)
+  const fee = minor(row?.fee_bps)
+  const unbilled = minor(row?.unbilled_fee_minor)
+  const pending = minor(row?.pending_fee_minor)
+  if (!row || fee === null || fee < 0 || unbilled === null || pending === null) throw unreadable()
+  return {
+    fee_bps: fee,
+    card_needed: row.card_needed !== false,
+    card: cardFrom(row.card),
+    unbilled_fee_minor: unbilled,
+    pending_fee_minor: pending,
+    next_statement_at: moment(row.next_statement_at),
+    statements: (Array.isArray(row.statements) ? row.statements : []).flatMap(
+      (item) => statementFrom(item, currency) ?? [],
+    ),
+  }
+}
+
+const monthFormat = new Intl.DateTimeFormat('en-GB', {
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+
+/** "2026-11" as "November 2026". */
+export function formatMonth(month: string): string {
+  return monthFormat.format(Date.parse(`${month}-01T00:00:00Z`))
 }
 
 /** Only Stripe's own payment page may be opened with the answer to `deposit` or `card`. */
@@ -898,6 +1009,11 @@ export const problemMessages: Record<string, Omit<BalanceProblem, 'code'>> = {
   },
   balance_not_started: {
     message: 'Add funds first. Your card and top-up settings start with your first deposit.',
+    recovery: 'reload',
+  },
+  direct_program: {
+    message:
+      'You pay your creators yourself, so this program has no balance to fund. You are now seeing the card for the monthly fee.',
     recovery: 'reload',
   },
   card_required: {

@@ -81,6 +81,7 @@ const suites = [
   ['101_program_product_rates.sql', /^ok \d+ program product rates assertions$/m],
   ['102_program_app_store_server.sql', /^ok \d+ app store server assertions$/m],
   ['103_program_google_play.sql', /^ok \d+ google play assertions$/m],
+  ['104_program_direct_payouts.sql', /^ok \d+ program direct payout assertions$/m],
 ]
 
 const bin = postgresBin()

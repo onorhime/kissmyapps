@@ -8243,3 +8243,142 @@ ul.mc-panel.mc-crt-list > li:first-child {
   color: var(--mc-muted);
   font-size: 13px;
 }
+
+/* Payments: what the business owes the creators it pays itself, and what it recorded. */
+.mc-pay-none {
+  display: grid;
+  gap: 8px;
+  max-width: 72ch;
+}
+.mc-pay-none h2 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.mc-pay-none p {
+  color: var(--mc-muted);
+}
+.mc-pay-loading {
+  display: grid;
+  gap: var(--mc-gap);
+}
+.mc-pay-loading > .mc-panel {
+  display: grid;
+  gap: 12px;
+}
+.mc-pay-said {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--mc-well);
+}
+.mc-pay-said > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--mc-positive);
+}
+.mc-pay-empty {
+  padding: 4px 20px 20px;
+}
+.mc-pay-creators td:first-child,
+.mc-pay-history td:first-child {
+  min-width: 180px;
+}
+.mc-pay-creators strong,
+.mc-pay-history strong {
+  display: block;
+}
+.mc-pay-to {
+  max-width: 320px;
+}
+.mc-pay-details {
+  display: grid;
+  gap: 2px;
+}
+.mc-pay-details-text {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.mc-pay-history tr.is-gone td {
+  color: var(--mc-muted);
+}
+.mc-pay-form {
+  gap: 16px;
+}
+.mc-pay-owed {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  color: var(--mc-muted);
+}
+.mc-pay-owed strong {
+  color: var(--mc-text);
+  font-weight: 600;
+}
+.mc-pay-where {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--mc-well);
+}
+.mc-pay-where.is-missing {
+  display: block;
+  color: var(--mc-muted);
+}
+.mc-pay-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.mc-pay-form textarea {
+  resize: vertical;
+}
+.mc-dbill-empty {
+  padding: 4px 20px 20px;
+}
+@media (max-width: 720px) {
+  .mc-pay-empty,
+  .mc-dbill-empty {
+    padding: 4px 16px 16px;
+  }
+  .mc-pay-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mc-pay-to,
+  .mc-pay-state:has(.mc-sub) {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+  .mc-pay-creators td.is-action,
+  .mc-pay-history td.is-action {
+    grid-column: 1 / -1;
+  }
+  .mc-pay-creators td.is-action .mc-btn {
+    width: 100%;
+  }
+  .mc-pay-history td.is-action:empty {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  .mc-pay .mc-table .mc-btn {
+    min-height: 44px;
+  }
+}
+
+.mc-prog-payout-points {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding-left: 18px;
+  list-style: disc;
+}
+.mc-prog-payout-points li::marker {
+  color: var(--mc-faint, var(--mc-muted));
+}

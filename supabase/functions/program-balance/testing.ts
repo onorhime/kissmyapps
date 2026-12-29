@@ -59,7 +59,9 @@ export interface FakeAccount {
 export interface FakeTopup {
   id: string;
   accountId: string;
-  kind: "deposit" | "auto";
+  kind: "deposit" | "auto" | "fee";
+  /** A fee: its statement. */
+  statementId?: string;
   status: string;
   amountMinor: number;
   reversedMinor: number;
@@ -71,6 +73,18 @@ export interface FakeTopup {
   createdAt: number;
   leaseToken: string | null;
   leaseUntil: number | null;
+}
+/** A monthly fee statement of a program whose merchant pays creators directly. */
+export interface FakeFeeStatement {
+  id: string;
+  accountId: string;
+  /** YYYY-MM */
+  month: string;
+  amountMinor: number;
+  status: "due" | "paid";
+  attempts: number;
+  retryAt: number | null;
+  failureCode: string | null;
 }
 interface FakeEvent {
   sha: string;
@@ -93,6 +107,7 @@ export class FakeStore implements BalanceStore {
   readonly accounts = new Map<string, FakeAccount>();
   readonly topups = new Map<string, FakeTopup>();
   readonly events = new Map<string, FakeEvent>();
+  readonly statements = new Map<string, FakeFeeStatement>();
   /** The ledger: every movement of a balance. */
   readonly entries: {
     accountId: string;
@@ -165,7 +180,26 @@ export class FakeStore implements BalanceStore {
     if (!account) throw new Error("no account");
     return account;
   }
-  topupsOf(account: FakeAccount, kind?: "deposit" | "auto"): FakeTopup[] {
+  /** A fee statement due on an account, as the rewards tick writes it. */
+  addFeeStatement(
+    account: FakeAccount,
+    options: Partial<FakeFeeStatement> = {},
+  ): FakeFeeStatement {
+    const statement: FakeFeeStatement = {
+      id: fakeUuid(),
+      accountId: account.id,
+      month: "2026-10",
+      amountMinor: 1250,
+      status: "due",
+      attempts: 0,
+      retryAt: null,
+      failureCode: null,
+      ...options,
+    };
+    this.statements.set(statement.id, statement);
+    return statement;
+  }
+  topupsOf(account: FakeAccount, kind?: FakeTopup["kind"]): FakeTopup[] {
     return [...this.topups.values()].filter((t) =>
       t.accountId === account.id && (!kind || t.kind === kind)
     );
@@ -277,6 +311,12 @@ export class FakeStore implements BalanceStore {
       stripe_customer_id: account.customerId,
       platform_account_id: account.platformAccountId,
       payment_method_id: account.card?.payment_method_id ?? null,
+      ...(t.kind === "fee"
+        ? {
+          fee_statement_id: t.statementId,
+          fee_month: this.statements.get(t.statementId as string)?.month,
+        }
+        : {}),
     };
   }
 
@@ -461,6 +501,19 @@ export class FakeStore implements BalanceStore {
         t.status = "succeeded";
         t.failureCode = null;
         t.leaseToken = t.leaseUntil = null;
+        if (t.kind === "fee") {
+          // The fee is KissMyApps' own money: the balance is not touched.
+          const statement = this.statements.get(t.statementId as string);
+          if (statement) statement.status = "paid";
+          return {
+            ...this.topupJson(t),
+            changed: true,
+            available_minor: account.availableMinor,
+            program_resumed: false,
+            topup_failures: account.topupFailures,
+            replaced_payment_method_id: null,
+          };
+        }
         this.post(account, "deposit", t.amountMinor, t.id);
         let card = (input.card ?? null) as Json | null;
         if (
@@ -492,6 +545,15 @@ export class FakeStore implements BalanceStore {
       t.status = outcome;
       t.failureCode = (input.failure_code as string | undefined) ?? null;
       t.leaseToken = t.leaseUntil = null;
+      if (outcome === "failed" && t.kind === "fee") {
+        const statement = this.statements.get(t.statementId as string);
+        if (statement && statement.status === "due") {
+          const wait = [1, 3, 7][statement.attempts];
+          statement.retryAt = wait ? this.now() + wait * DAY : null;
+          statement.attempts += 1;
+          statement.failureCode = t.failureCode;
+        }
+      }
       if (outcome === "failed" && t.kind === "auto") {
         // 1 day, 3 days, 7 days, then no more tries.
         const wait = [1, 3, 7][account.topupFailures];
@@ -638,6 +700,39 @@ export class FakeStore implements BalanceStore {
         kind: "auto",
         status: "pending",
         amountMinor: account.topupAmountMinor,
+        reversedMinor: 0,
+        currency: account.currency,
+        sessionId: null,
+        intentId: null,
+        failureCode: null,
+        checks: 0,
+        createdAt: this.now(),
+        leaseToken: fakeUuid(),
+        leaseUntil: this.now() + lease * 1000,
+      };
+      this.topups.set(topup.id, topup);
+      topups.push({ ...this.topupJson(topup), lease_token: topup.leaseToken });
+    }
+    // The monthly fees: one open fee charge per account at a time.
+    for (const statement of this.statements.values()) {
+      const account = this.accounts.get(statement.accountId) as FakeAccount;
+      if (
+        topups.length >= limit || statement.status !== "due" ||
+        account.platformAccountId !== input.platform_account_id ||
+        account.card === null || account.customerId === null ||
+        statement.attempts >= 4 ||
+        (statement.retryAt !== null && statement.retryAt > this.now()) ||
+        this.topupsOf(account, "fee").some((t) =>
+          t.status === "pending" || t.status === "processing"
+        )
+      ) continue;
+      const topup: FakeTopup = {
+        id: fakeUuid(),
+        accountId: account.id,
+        kind: "fee",
+        statementId: statement.id,
+        status: "pending",
+        amountMinor: statement.amountMinor,
         reversedMinor: 0,
         currency: account.currency,
         sessionId: null,

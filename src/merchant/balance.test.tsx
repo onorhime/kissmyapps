@@ -361,7 +361,7 @@ describe('balance route', () => {
     expect(href({ name: 'balance', deposit: 'done' })).toBe('#balance?deposit=done')
   })
 
-  it('is the last entry of the Affiliates group, after Sales', async () => {
+  it('comes after Rewards in the Affiliates group, before Payments', async () => {
     signedInAs('owner')
     await openBalance()
     const nav = screen.getByRole('navigation', { name: 'Sections' })
@@ -374,7 +374,7 @@ describe('balance route', () => {
       within(group)
         .getAllByRole('link')
         .map((item) => item.textContent),
-    ).toEqual(['Program', 'Creators', 'Sales', 'Rewards', 'Balance'])
+    ).toEqual(['Program', 'Creators', 'Sales', 'Rewards', 'Balance', 'Payments'])
     // The project the person was in keeps its menu.
     expect(within(nav).getByRole('link', { name: 'Overview' })).toBeInTheDocument()
   })

@@ -1069,3 +1069,30 @@ describe('program page, paying for events', () => {
     expect(within(side()).getByRole('heading', { name: 'Changes to publish' })).toBeInTheDocument()
   })
 })
+
+describe('program page, paid by the business directly', () => {
+  it('keeps an app install reward when the business chooses to pay creators itself', async () => {
+    const install = { key: 'app_installed', label: 'App installed', amount_minor: 150 }
+    const draft = eventsProgram({ rewards: [install], first_published_at: null })
+    const user = await openProgram(
+      programState(draft, { direct_available: true, direct_fee_bps: 1000 }),
+      {
+        workspace_program_save: programState(
+          { ...draft, revision: 4, payout_method: 'merchant_direct' },
+          { direct_available: true, direct_fee_bps: 1000 },
+        ),
+      },
+    )
+    const payout = screen.getByRole('group', { name: 'Who pays your creators' })
+    await user.click(within(payout).getByRole('button', { name: 'You, directly' }))
+    await rewardsShown()
+    expect(part(1, 'What creators read')).toHaveValue('App installed')
+    expect(within(form()).getByText(/earn from events and app installs/)).toBeInTheDocument()
+
+    await user.click(button('Save'))
+    await waitFor(() => expect(sent('save')).toHaveLength(1))
+    const input = sent('save')[0].p_input as Record<string, unknown>
+    expect(input).toMatchObject({ payout_method: 'merchant_direct' })
+    expect(input).not.toHaveProperty('rewards')
+  })
+})

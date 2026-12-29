@@ -119,6 +119,8 @@ function groups(project: Project | undefined): NavGroup[] {
     // Always listed: whether the program pays for events is only known once the page asks.
     { label: 'Rewards', route: { name: 'rewards' }, match: (r) => r.name === 'rewards' },
     { label: 'Balance', route: { name: 'balance' }, match: (r) => r.name === 'balance' },
+    // Always listed too: the page says when KissMyApps pays the program's creators instead.
+    { label: 'Payments', route: { name: 'payments' }, match: (r) => r.name === 'payments' },
   ]
   const settings: NavItem[] = [
     {

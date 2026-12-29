@@ -109,6 +109,10 @@ export interface ChargeFacts {
 /** What a top-up needs to be charged or paid for. */
 export interface TopupToPay {
   topupId: string;
+  /** What the saved card is charged for. A deposit is paid on Stripe's page. */
+  kind?: "auto" | "fee";
+  /** A fee: the month it is for, YYYY-MM. */
+  feeMonth?: string | null;
   accountId: string;
   programId: string;
   workspaceId: string;
@@ -116,6 +120,33 @@ export interface TopupToPay {
   amountMinor: number;
   /** Three letters, as the database stores it (upper case). */
   currency: string;
+}
+
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** What the merchant's card statement and Stripe receipt say a charge is for. */
+export function chargeDescription(topup: TopupToPay): string {
+  if (topup.kind !== "fee") {
+    return "KissMyApps affiliate program balance, automatic top-up";
+  }
+  const match = /^(\d{4})-(\d{2})$/.exec(topup.feeMonth ?? "");
+  const month = match ? MONTHS[Number(match[2]) - 1] : undefined;
+  return month
+    ? `KissMyApps fee on affiliate rewards, ${month} ${match![1]}`
+    : "KissMyApps fee on affiliate rewards";
 }
 
 // Decline reasons Stripe asks not to be passed on to the payer.
@@ -571,8 +602,8 @@ export class BalanceStripe {
         ["automatic_payment_methods[enabled]", "true"],
         ["automatic_payment_methods[allow_redirects]", "never"],
       ] as [string, string][]),
-      ["description", "KissMyApps affiliate program balance, automatic top-up"],
-      ["metadata[kma_kind]", "auto"],
+      ["description", chargeDescription(topup)],
+      ["metadata[kma_kind]", topup.kind === "fee" ? "fee" : "auto"],
       ["metadata[kma_topup_id]", topup.topupId],
       ["metadata[kma_account_id]", topup.accountId],
       ["metadata[kma_program_id]", topup.programId],

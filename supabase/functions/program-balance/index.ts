@@ -98,6 +98,10 @@ const REASONS: Record<string, readonly [number, string]> = {
     "The balance is in another currency than the program. Contact KissMyApps.",
   ],
   platform_mismatch: [409, "This balance cannot be changed from here."],
+  direct_program: [
+    409,
+    "You pay your creators yourself, so this program has no balance to fund. You can change the card for the monthly fee.",
+  ],
 };
 function reason(code: string): RequestError {
   const [status, message] = REASONS[code];

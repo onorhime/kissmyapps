@@ -14,6 +14,7 @@ import { CreatorsScreen } from './screens/Creators'
 import { EventDetailScreen, EventsScreen } from './screens/Events'
 import { FunnelScreen, FunnelsScreen } from './screens/Funnels'
 import { RetentionScreen } from './screens/Retention'
+import { PaymentsScreen } from './screens/Payments'
 import { RewardsScreen } from './screens/Rewards'
 import { SalesScreen } from './screens/Sales'
 import { OverviewScreen } from './screens/Overview'
@@ -41,6 +42,7 @@ const titles: Record<Route['name'], string> = {
   sales: 'Sales',
   rewards: 'Rewards',
   balance: 'Balance',
+  payments: 'Payments',
   overview: 'Overview',
   users: 'Users',
   person: 'User',
@@ -204,7 +206,8 @@ function Screens() {
           route.name === 'creators' ||
           route.name === 'sales' ||
           route.name === 'rewards' ||
-          route.name === 'balance'
+          route.name === 'balance' ||
+          route.name === 'payments'
         ? rememberedProject(projects)
         : undefined)
   let content
@@ -229,6 +232,8 @@ function Screens() {
     )
   } else if (route.name === 'balance') {
     content = <BalanceScreen key={workspace?.id} deposit={route.deposit} card={route.card} />
+  } else if (route.name === 'payments') {
+    content = <PaymentsScreen key={workspace?.id} />
   } else if (!project) {
     content = (
       <div className="mc-page">

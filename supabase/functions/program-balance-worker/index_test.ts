@@ -134,6 +134,88 @@ Deno.test("a balance below its minimum is topped up from the saved card", async 
   assertEquals(w.store.entries.length, 1);
 });
 
+Deno.test("a monthly fee is charged to the saved card and never reaches the balance", async () => {
+  const w = world();
+  // A program whose merchant pays creators directly: a card, no balance, no
+  // automatic top-up.
+  const account = w.dueAccount({
+    availableMinor: 0,
+    minBalanceMinor: 0,
+    autoTopup: false,
+  });
+  const statement = w.store.addFeeStatement(account, {
+    month: "2026-10",
+    amountMinor: 1250,
+  });
+  const first = await w.run();
+  assertEquals([first.body.claimed, first.body.credited, first.body.errors], [
+    1,
+    1,
+    0,
+  ]);
+  const [topup] = w.store.topupsOf(account);
+  const [charge] = w.charges();
+  assertEquals(topup.kind, "fee");
+  assertEquals(charge.idempotencyKey, `kma-topup-${topup.id}-charge`);
+  assertEquals(charge.params.amount, "1250");
+  assertEquals(charge.params.customer, "cus_FakeFunded");
+  assertEquals(charge.params.payment_method, "pm_FakeSaved");
+  assertEquals(charge.params.off_session, "true");
+  assertEquals(charge.params["metadata[kma_kind]"], "fee");
+  assertEquals(charge.params["metadata[kma_topup_id]"], topup.id);
+  assertEquals(
+    charge.params.description,
+    "KissMyApps fee on affiliate rewards, October 2026",
+  );
+  assertEquals([topup.status, statement.status], ["succeeded", "paid"]);
+  assertEquals(account.availableMinor, 0);
+  assertEquals(w.store.entries, []);
+
+  // Paid: later runs charge nothing.
+  w.clock.now += DAY;
+  assertEquals((await w.run()).body.claimed, 0);
+  assertEquals(w.charges().length, 1);
+});
+
+Deno.test("a declined monthly fee is tried again after a day, without touching the balance", async () => {
+  const w = world();
+  const account = w.dueAccount({
+    availableMinor: 0,
+    minBalanceMinor: 0,
+    autoTopup: false,
+  });
+  const statement = w.store.addFeeStatement(account);
+  w.stripe.cards.set("pm_FakeSaved", {
+    code: "card_declined",
+    decline: "insufficient_funds",
+  });
+  const first = await w.run();
+  assertEquals([first.body.claimed, first.body.failed], [1, 1]);
+  const [topup] = w.store.topupsOf(account);
+  assertEquals([topup.kind, topup.status, topup.failureCode], [
+    "fee",
+    "failed",
+    "insufficient_funds",
+  ]);
+  assertEquals(w.stripe.intents.get(topup.intentId!)?.status, "canceled");
+  assertEquals(
+    [statement.status, statement.attempts, statement.retryAt],
+    ["due", 1, START + DAY],
+  );
+  // The fee's failures are its statement's: the balance's own count is untouched.
+  assertEquals([account.topupFailures, account.availableMinor], [0, 0]);
+  assertEquals(w.store.entries, []);
+
+  w.clock.now += DAY - MINUTE;
+  assertEquals((await w.run()).body.claimed, 0);
+  w.stripe.cards.delete("pm_FakeSaved");
+  w.clock.now += 2 * MINUTE;
+  const retried = await w.run();
+  assertEquals([retried.body.claimed, retried.body.credited], [1, 1]);
+  assertEquals(statement.status, "paid");
+  assertEquals(w.charges().length, 2);
+});
+
 Deno.test("a top-up that leaves the balance below the minimum is followed by one more per run, never two", async () => {
   const w = world();
   const account = w.dueAccount({ availableMinor: 0, minBalanceMinor: 25000 });

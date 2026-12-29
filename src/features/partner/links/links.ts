@@ -18,7 +18,7 @@ import type { PromoCode } from './promoCode'
 export type LinkKind = 'main' | 'channel' | 'custom'
 
 /** Why a program's links open the page without crediting the creator. */
-export type PausedReason = 'program_paused' | 'balance_empty'
+export type PausedReason = 'program_paused' | 'balance_empty' | 'payment_overdue'
 
 export interface ProgramLink {
   link_id: string
@@ -235,7 +235,7 @@ export function readLinkProgram(value: unknown): LinkProgram {
     working: row.working,
     paused_reason: row.working
       ? null
-      : oneOf(row.paused_reason, ['program_paused', 'balance_empty'] as const),
+      : oneOf(row.paused_reason, ['program_paused', 'balance_empty', 'payment_overdue'] as const),
     ...(row.funding_needed === true ? { funding_needed: true } : {}),
     // Never fewer than the custom links that are on the page.
     custom_links: Math.max(count(row.custom_links) ?? 0, customLinks),
@@ -325,6 +325,8 @@ export function linkStatusLine(
     return `Paused by the brand: ${what} are not credited right now.`
   if (program.paused_reason === 'balance_empty')
     return `Paused: the brand’s balance is empty, so ${what} are not credited right now.`
+  if (program.paused_reason === 'payment_overdue')
+    return `Paused: the brand is late paying its creators, so ${what} are not credited right now.`
   return `Paused: ${what} are not credited right now.`
 }
 

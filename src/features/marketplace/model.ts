@@ -91,6 +91,11 @@ export interface MarketplaceProgram {
    * when it pays one commission, and by an answer from before rates per product.
    */
   products?: ProductRate[]
+  /**
+   * Set when the brand pays its creators itself, outside KissMyApps. Left out: KissMyApps pays
+   * them from the brand's prepaid balance.
+   */
+  payout_method?: 'merchant_direct'
 }
 
 export interface MarketplaceProgramDetail extends MarketplaceProgram {
@@ -270,6 +275,9 @@ export function readProgram(value: unknown): MarketplaceProgram | null {
     membership_status: oneOf(row.membership_status, MEMBERSHIP_STATUSES),
     ...offer,
     ...(products.length ? { products } : {}),
+    ...(row.payout_method === 'merchant_direct'
+      ? { payout_method: 'merchant_direct' as const }
+      : {}),
   }
 }
 
@@ -453,7 +461,8 @@ export function buyerOfferLines(
 /** "30-day attribution · 30-day hold": the small line under the commission. */
 export function programTermsLine(program: MarketplaceProgram): string {
   const hold = program.hold_days === 0 ? 'No hold' : `${program.hold_days}-day hold`
-  return `${program.attribution_window_days}-day attribution · ${hold}`
+  const paid = program.payout_method === 'merchant_direct' ? ' · Paid by the brand' : ''
+  return `${program.attribution_window_days}-day attribution · ${hold}${paid}`
 }
 
 export function programInitials(name: string): string {

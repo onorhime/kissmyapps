@@ -143,6 +143,8 @@ function toPay(topup: Topup): TopupToPay | null {
     customerId: topup.customerId,
     amountMinor: topup.amountMinor,
     currency: topup.currency,
+    kind: topup.kind === "fee" ? "fee" : "auto",
+    feeMonth: topup.feeMonth,
   };
 }
 
