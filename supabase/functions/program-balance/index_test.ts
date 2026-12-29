@@ -13,9 +13,11 @@ import {
   type ProgramBalanceLogEntry,
   verifiedIdentity,
 } from "./index.ts";
+import { parseTopup, StoreRejection } from "./store.ts";
 import {
   BalanceStripe,
   cardOnlyParameter,
+  chargeDescription,
   failureCode,
   parseIntent,
   StripeCallError,
@@ -479,6 +481,61 @@ Deno.test("what the database refuses is passed on as its own code", async () => 
     [503, "database_boundary_error"],
   );
   assertEquals(w.stripe.requests, []);
+});
+
+Deno.test("a program whose merchant pays creators directly has no balance to fund", async () => {
+  const w = world();
+  const call = w.store.call.bind(w.store);
+  w.store.call = (name, input) =>
+    name === "begin_program_deposit"
+      ? Promise.reject(new StoreRejection("22023", "direct_program"))
+      : call(name, input);
+  const answer = await w.deposit("owner", 5000);
+  assertEquals([answer.status, answer.body.error], [409, "direct_program"]);
+  assert(String(answer.body.message).includes("monthly fee"));
+});
+
+Deno.test("a monthly fee charge says which month it is for", () => {
+  const topup = {
+    topupId: fakeUuid(),
+    accountId: fakeUuid(),
+    programId: fakeUuid(),
+    workspaceId: fakeUuid(),
+    customerId: "cus_FakeFunded",
+    amountMinor: 1250,
+    currency: "USD",
+  };
+  assertEquals(
+    chargeDescription({ ...topup, kind: "fee", feeMonth: "2026-12" }),
+    "KissMyApps fee on affiliate rewards, December 2026",
+  );
+  assertEquals(
+    chargeDescription({ ...topup, kind: "fee", feeMonth: "2026-13" }),
+    "KissMyApps fee on affiliate rewards",
+  );
+  assertEquals(
+    chargeDescription(topup),
+    "KissMyApps affiliate program balance, automatic top-up",
+  );
+  const row = {
+    topup_id: topup.topupId,
+    account_id: topup.accountId,
+    program_id: topup.programId,
+    workspace_id: topup.workspaceId,
+    kind: "fee",
+    status: "pending",
+    amount_minor: 1250,
+    currency: "USD",
+    platform_account_id: PLATFORM,
+    created_at: 1_790_000_000,
+    fee_statement_id: fakeUuid(),
+    fee_month: "2026-12",
+  };
+  assertEquals(parseTopup(row).kind, "fee");
+  assertEquals(parseTopup(row).feeMonth, "2026-12");
+  assertEquals(parseTopup({ ...row, kind: "auto" }).feeMonth, null);
+  assertThrows(() => parseTopup({ ...row, fee_month: undefined }));
+  assertThrows(() => parseTopup({ ...row, kind: "gift" }));
 });
 
 Deno.test("requests that are not the console's are refused", async () => {

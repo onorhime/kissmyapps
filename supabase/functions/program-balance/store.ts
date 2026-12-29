@@ -67,7 +67,13 @@ export interface Topup {
   accountId: string;
   programId: string;
   workspaceId: string;
-  kind: "deposit" | "auto";
+  /**
+   * deposit: the merchant pays on Stripe's page. auto: an automatic top-up of
+   * the balance. fee: the monthly KissMyApps fee of a program whose merchant
+   * pays creators directly, charged to the saved card; it never reaches the
+   * balance.
+   */
+  kind: "deposit" | "auto" | "fee";
   status:
     | "pending"
     | "processing"
@@ -86,6 +92,8 @@ export interface Topup {
   createdAt: number;
   /** Only on a claimed top-up. */
   leaseToken: string | null;
+  /** A fee: the month it is for, YYYY-MM. */
+  feeMonth: string | null;
 }
 
 function optional(value: unknown): string | null {
@@ -102,7 +110,11 @@ export function parseTopup(value: unknown): Topup {
     typeof value.account_id !== "string" || !UUID.test(value.account_id) ||
     typeof value.program_id !== "string" || !UUID.test(value.program_id) ||
     typeof value.workspace_id !== "string" || !UUID.test(value.workspace_id) ||
-    (value.kind !== "deposit" && value.kind !== "auto") ||
+    (value.kind !== "deposit" && value.kind !== "auto" &&
+      value.kind !== "fee") ||
+    (value.kind === "fee" &&
+      (typeof value.fee_month !== "string" ||
+        !/^\d{4}-(0[1-9]|1[0-2])$/.test(value.fee_month))) ||
     typeof value.status !== "string" ||
     !["pending", "processing", "succeeded", "failed", "canceled", "reversed"]
       .includes(value.status) ||
@@ -133,6 +145,7 @@ export function parseTopup(value: unknown): Topup {
     leaseToken: typeof value.lease_token === "string"
       ? value.lease_token
       : null,
+    feeMonth: value.kind === "fee" ? value.fee_month as string : null,
   };
 }
 

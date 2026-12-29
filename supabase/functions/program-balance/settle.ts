@@ -187,8 +187,9 @@ export async function reconcileIntent(
   }
 
   if (intent.status === "canceled") {
-    // A canceled PaymentIntent can never succeed.
-    if (topup.kind === "auto") {
+    // A canceled PaymentIntent can never succeed. A charge of the saved card
+    // (an automatic top-up or a monthly fee) counts it as a failed try.
+    if (topup.kind !== "deposit") {
       await closeTopup(
         ctx,
         topup,
@@ -209,9 +210,9 @@ export async function reconcileIntent(
   ) {
     // On Stripe's page the merchant can still try another card.
     if (topup.kind === "deposit") return result("pending");
-    // An automatic top-up has nobody present to act. The PaymentIntent is
-    // ended first, so it can never succeed later; only then is the failure
-    // counted.
+    // A charge of the saved card (an automatic top-up or a monthly fee) has
+    // nobody present to act. The PaymentIntent is ended first, so it can never
+    // succeed later; only then is the failure counted.
     let canceled: boolean;
     try {
       canceled = await ctx.stripe.cancelIntent(intent.id, topup.topupId);
